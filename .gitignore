@@ -1,0 +1,25 @@
+# Dependencies & build outputs
+node_modules/
+app/node_modules/
+app/dist/
+app/.vite/
+*.local
+
+# Exclude all internal research docs, literature, experiments, and agent configs
+docs/
+literature/
+open-source/
+experiments/
+.agents/
+AGENTS.md
+assets/README.md
+assets/raw/
+
+# Unused GLB asset not referenced in manifest.json
+app/public/assets/processed/nervous_male.glb
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

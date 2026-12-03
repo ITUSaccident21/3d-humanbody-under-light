@@ -1,0 +1,20 @@
+{
+  "source": "Z-Anatomy Full-Body GLB (CC BY-SA 4.0)",
+  "offset": [0, -0.873, 0],
+  "bundle": {
+    "url": "/assets/processed/z_anatomy_body.glb",
+    "offset": [0, -0.873, 0],
+    "scale": 1
+  },
+  "layers": {
+    "L3": [
+      "/assets/processed/endocrine_male.glb",
+      "/assets/processed/respiratory_male.glb",
+      "/assets/processed/digestive_male.glb",
+      "/assets/processed/renal_male.glb"
+    ],
+    "L4": [
+      "/assets/processed/cardiovascular_male.glb"
+    ]
+  }
+}
