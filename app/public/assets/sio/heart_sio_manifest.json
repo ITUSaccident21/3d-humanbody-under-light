@@ -1,0 +1,315 @@
+{
+  "assembly_id": "heart_sio",
+  "provenance": "sio-vhm",
+  "frame_id": "SIO-VHM-MASTER-YUP-METRIC-V1",
+  "source_doi": "10.5281/zenodo.15882019",
+  "license": "CC BY 4.0",
+  "glb_url": "/assets/sio/heart_sio.glb",
+  "glb_bytes": 5409968,
+  "glb_sha256": "8ad3f4ba1cdabd8915cd50e6b3a0efcee430bb5a17352db797b52c221d3b9230",
+  "slices_meta_url": "/assets/sio/heart_sio_slices.json",
+  "replaces_fma_ids": [
+    "FMA:7088"
+  ],
+  "keep_relative_origin": true,
+  "nodes": {
+    "myocardium": {
+      "sio_name": "myocardium",
+      "sio_label_ids": [
+        11007
+      ],
+      "role": "wall",
+      "fma_id_verified_in_literature": "FMA:7088",
+      "full_volume_voxels": 358030,
+      "roi_voxels_before_cc_filter": 358030,
+      "roi_voxels_after_cc_filter": 358317,
+      "cc_filter_min_voxels": 50,
+      "cc_count_before": 280,
+      "cc_count_kept": 2,
+      "cc_kept_voxel_sizes": [
+        357370,
+        172
+      ],
+      "removed_speck_voxels": 488,
+      "filled_internal_pinhole_count_lt_50vox": 417,
+      "filled_internal_pinhole_voxels": 775,
+      "intentional_roi_cut_planes": [],
+      "iso_level_used": 0.5,
+      "gaussian_sigma": 0.45
+    },
+    "pericardium": {
+      "sio_name": "pericardium",
+      "sio_label_ids": [
+        11009
+      ],
+      "role": "envelope",
+      "fma_id_verified_in_literature": null,
+      "full_volume_voxels": 150108,
+      "roi_voxels_before_cc_filter": 150108,
+      "roi_voxels_after_cc_filter": 150602,
+      "cc_filter_min_voxels": 50,
+      "cc_count_before": 194,
+      "cc_count_kept": 4,
+      "cc_kept_voxel_sizes": [
+        134382,
+        14837,
+        169,
+        85
+      ],
+      "removed_speck_voxels": 635,
+      "filled_internal_pinhole_count_lt_50vox": 623,
+      "filled_internal_pinhole_voxels": 1129,
+      "intentional_roi_cut_planes": [],
+      "iso_level_used": 0.485,
+      "gaussian_sigma": 0.45
+    },
+    "ascending_aorta": {
+      "sio_name": "ascending aorta",
+      "sio_label_ids": [
+        511
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": null,
+      "full_volume_voxels": 17542,
+      "roi_voxels_before_cc_filter": 17542,
+      "roi_voxels_after_cc_filter": 17536,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 11,
+      "cc_count_kept": 1,
+      "cc_kept_voxel_sizes": [
+        17530
+      ],
+      "removed_speck_voxels": 12,
+      "filled_internal_pinhole_count_lt_50vox": 4,
+      "filled_internal_pinhole_voxels": 6,
+      "intentional_roi_cut_planes": [],
+      "iso_level_used": 0.485,
+      "gaussian_sigma": 0.45
+    },
+    "arch_of_aorta": {
+      "sio_name": "arch of aorta",
+      "sio_label_ids": [
+        512
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": "FMA:3768",
+      "full_volume_voxels": 11971,
+      "roi_voxels_before_cc_filter": 11971,
+      "roi_voxels_after_cc_filter": 11961,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 11,
+      "cc_count_kept": 1,
+      "cc_kept_voxel_sizes": [
+        11961
+      ],
+      "removed_speck_voxels": 10,
+      "filled_internal_pinhole_count_lt_50vox": 0,
+      "filled_internal_pinhole_voxels": 0,
+      "intentional_roi_cut_planes": [],
+      "iso_level_used": 0.485,
+      "gaussian_sigma": 0.45
+    },
+    "descending_aorta": {
+      "sio_name": "descending aorta",
+      "sio_label_ids": [
+        513
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": null,
+      "full_volume_voxels": 27368,
+      "roi_voxels_before_cc_filter": 27357,
+      "roi_voxels_after_cc_filter": 27355,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 3,
+      "cc_count_kept": 1,
+      "cc_kept_voxel_sizes": [
+        27355
+      ],
+      "removed_speck_voxels": 2,
+      "filled_internal_pinhole_count_lt_50vox": 0,
+      "filled_internal_pinhole_voxels": 0,
+      "intentional_roi_cut_planes": [
+        {
+          "axis": "k",
+          "side": "max",
+          "voxel_coord": 264
+        }
+      ],
+      "iso_level_used": 0.485,
+      "gaussian_sigma": 0.45
+    },
+    "pulmonary_trunk": {
+      "sio_name": "pulmonary trunk",
+      "sio_label_ids": [
+        11015
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": null,
+      "full_volume_voxels": 19185,
+      "roi_voxels_before_cc_filter": 19185,
+      "roi_voxels_after_cc_filter": 19185,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 36,
+      "cc_count_kept": 1,
+      "cc_kept_voxel_sizes": [
+        19140
+      ],
+      "removed_speck_voxels": 45,
+      "filled_internal_pinhole_count_lt_50vox": 35,
+      "filled_internal_pinhole_voxels": 45,
+      "intentional_roi_cut_planes": [],
+      "iso_level_used": 0.48,
+      "gaussian_sigma": 0.45
+    },
+    "pulmonary_arteries": {
+      "sio_name": "pulmonary arteries",
+      "sio_label_ids": [
+        2007,
+        2017,
+        2032
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": "FMA:66326",
+      "full_volume_voxels": 60285,
+      "roi_voxels_before_cc_filter": 56044,
+      "roi_voxels_after_cc_filter": 56281,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 10,
+      "cc_count_kept": 4,
+      "cc_kept_voxel_sizes": [
+        55719,
+        198,
+        77,
+        39
+      ],
+      "removed_speck_voxels": 11,
+      "filled_internal_pinhole_count_lt_50vox": 165,
+      "filled_internal_pinhole_voxels": 248,
+      "intentional_roi_cut_planes": [
+        {
+          "axis": "i",
+          "side": "min",
+          "voxel_coord": 219
+        },
+        {
+          "axis": "j",
+          "side": "min",
+          "voxel_coord": 83
+        },
+        {
+          "axis": "k",
+          "side": "min",
+          "voxel_coord": 64
+        }
+      ],
+      "iso_level_used": 0.445,
+      "gaussian_sigma": 0.45
+    },
+    "pulmonary_veins": {
+      "sio_name": "pulmonary veins",
+      "sio_label_ids": [
+        2021,
+        2030
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": "FMA:66643",
+      "full_volume_voxels": 67427,
+      "roi_voxels_before_cc_filter": 60661,
+      "roi_voxels_after_cc_filter": 60687,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 9,
+      "cc_count_kept": 2,
+      "cc_kept_voxel_sizes": [
+        60574,
+        66
+      ],
+      "removed_speck_voxels": 21,
+      "filled_internal_pinhole_count_lt_50vox": 44,
+      "filled_internal_pinhole_voxels": 47,
+      "intentional_roi_cut_planes": [
+        {
+          "axis": "i",
+          "side": "min",
+          "voxel_coord": 219
+        },
+        {
+          "axis": "j",
+          "side": "min",
+          "voxel_coord": 83
+        }
+      ],
+      "iso_level_used": 0.45,
+      "gaussian_sigma": 0.45
+    },
+    "superior_vena_cava": {
+      "sio_name": "superior vena cava",
+      "sio_label_ids": [
+        510,
+        11011
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": "FMA:4720",
+      "full_volume_voxels": 28655,
+      "roi_voxels_before_cc_filter": 28655,
+      "roi_voxels_after_cc_filter": 28676,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 1,
+      "cc_count_kept": 1,
+      "cc_kept_voxel_sizes": [
+        28655
+      ],
+      "removed_speck_voxels": 0,
+      "filled_internal_pinhole_count_lt_50vox": 15,
+      "filled_internal_pinhole_voxels": 21,
+      "intentional_roi_cut_planes": [],
+      "iso_level_used": 0.5,
+      "gaussian_sigma": 0.45
+    },
+    "inferior_vena_cava": {
+      "sio_name": "inferior vena cava",
+      "sio_label_ids": [
+        4018,
+        4019,
+        4025,
+        4028,
+        4029,
+        11013
+      ],
+      "role": "vessel",
+      "fma_id_verified_in_literature": null,
+      "full_volume_voxels": 70152,
+      "roi_voxels_before_cc_filter": 25708,
+      "roi_voxels_after_cc_filter": 25763,
+      "cc_filter_min_voxels": 20,
+      "cc_count_before": 1,
+      "cc_count_kept": 1,
+      "cc_kept_voxel_sizes": [
+        25708
+      ],
+      "removed_speck_voxels": 0,
+      "filled_internal_pinhole_count_lt_50vox": 37,
+      "filled_internal_pinhole_voxels": 55,
+      "intentional_roi_cut_planes": [
+        {
+          "axis": "k",
+          "side": "max",
+          "voxel_coord": 264
+        }
+      ],
+      "iso_level_used": 0.5,
+      "gaussian_sigma": 0.45
+    }
+  },
+  "chamber_qa_labels_not_meshed": {
+    "right_atrium": 11012,
+    "right_ventricle": 11014,
+    "left_atrium": 11016,
+    "left_ventricle": 11017
+  },
+  "structures_not_in_sio_labels": [
+    "cardiac valves",
+    "coronary arteries",
+    "papillary muscles",
+    "separate interventricular septum"
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "frame_id": "SIO-VHM-MASTER-YUP-METRIC-V1",
+  "source_dataset": "Segmented Internal Organs of the Visible Human Male (Zenodo 15882019, CC BY 4.0)",
+  "source_doi": "10.5281/zenodo.15882019",
+  "license": "CC BY 4.0",
+  "roi_min_ijk": [
+    219,
+    83,
+    64
+  ],
+  "roi_max_ijk": [
+    401,
+    265,
+    264
+  ],
+  "roi_dims_ijk": [
+    183,
+    183,
+    201
+  ],
+  "roi_slice_numbers": [
+    1320,
+    1520
+  ],
+  "spacing_m": [
+    0.001,
+    0.001,
+    0.001
+  ],
+  "voxel_center_convention": "Integer index (i,j,k) is voxel center; texel UVW center is ((i-i0+0.5)/ni, (j-j0+0.5)/nj, (k-k0+0.5)/nk).",
+  "storage_order": "C-contiguous (k, j, i) matching WebGL2 Data3DTexture(width=ni, height=nj, depth=nk)",
+  "matrix_voxel_to_world_m_row_major": [
+    [
+      0.001,
+      0.0,
+      0.0,
+      -0.286
+    ],
+    [
+      0.0,
+      0.0,
+      -0.001,
+      0.3865
+    ],
+    [
+      0.0,
+      0.001,
+      0.0,
+      -0.1645
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "matrix_world_m_to_voxel_row_major": [
+    [
+      1000.0,
+      0.0,
+      0.0,
+      286.0
+    ],
+    [
+      0.0,
+      0.0,
+      1000.0,
+      164.5
+    ],
+    [
+      -0.0,
+      -1000.0,
+      -0.0,
+      386.5
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "matrix_world_m_to_roi_uvw_row_major": [
+    [
+      5.46448087,
+      0.0,
+      0.0,
+      0.36885246
+    ],
+    [
+      0.0,
+      0.0,
+      5.46448087,
+      0.44808743
+    ],
+    [
+      0.0,
+      -4.97512438,
+      0.0,
+      1.60696517
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "channels": {
+    "frozen_ct": {
+      "file": "heart_sio_ct_1mm.u8.gz",
+      "dtype": "uint8",
+      "components": 1,
+      "compression": "gzip",
+      "bytes_compressed": 4181876,
+      "bytes_uncompressed": 6731289,
+      "sha256": "386484fcc1d36fbc91a9fbaefc80e1395ab51586249dc025e1a9ace40aff0b4d"
+    },
+    "cryosection_rgb": {
+      "file": "heart_sio_rgb_1mm.rgb.gz",
+      "dtype": "uint8",
+      "components": 3,
+      "compression": "gzip",
+      "bytes_compressed": 16384661,
+      "bytes_uncompressed": 20193867,
+      "sha256": "a833a1afd3a589c24281fe91bfdd3b33f2c8fb367330e1421cd4ebbfd5b30deb"
+    }
+  }
+}

@@ -17,6 +17,11 @@ assets/raw/
 
 # Unused GLB asset not referenced in manifest.json
 app/public/assets/processed/nervous_male.glb
+archive/legacy-fullbody-thyroid/app/public/assets/processed/nervous_male.glb
+
+# CONRAD v1.1 derived motion field (local academic demo only; excluded from public redistribution)
+app/public/assets/sio/heart_sio_conrad_motion_v1.i16
+app/public/assets/sio/heart_sio_conrad_motion_v1.json
 
 # OS / Editor
 .DS_Store
