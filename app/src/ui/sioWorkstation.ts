@@ -2,6 +2,7 @@ import { LIGHTING_MODEL_REFERENCES } from '../config/lightingPresets';
 import { SIO_RA_ENDOSCOPY_CONFIG } from '../config/endoscopyPresets';
 import type { CardiacDynamicState } from '../scene/cardiacMotionField';
 import type { EndoscopyStateSnapshot } from '../scene/endoscopyRig';
+import type { ProjectedMeasureLabel } from '../scene/measureTool';
 import type { MultiSpotSnapshot, MultiSpotToolMode } from '../scene/multiLightRig';
 import {
   SIO_HEART_SECTIONS,
@@ -12,8 +13,14 @@ import {
 } from '../scene/sceneManager';
 import { modes, type Mode } from '../shaders/lightingShaders';
 import type { SourceSliceMode } from '../shaders/sourceSlicePlane';
+import { mountAxisGizmo } from './axisGizmo';
+import { enhanceScrubBars } from './blenderWidgets';
+import { createOutlinerView } from './outlinerView';
+import { attachAreaSplitters } from './splitter';
+import { createTimelineBar } from './timelineBar';
 
 export type SioWorkspaceId = 'explore' | 'lighting' | 'section' | 'endoscopy';
+type PropsTabId = 'anatomy' | 'lighting' | 'shading' | 'section' | 'camera';
 
 export interface SioWorkstationController {
   setActive(active: boolean): void;
@@ -26,6 +33,7 @@ export interface SioWorkstationController {
   updateEndoscopyState(state: EndoscopyStateSnapshot): void;
   updateCardiacState(state: CardiacDynamicState): void;
   updateMultiSpotState(state: MultiSpotSnapshot): void;
+  updateMeasureLabels(labels: ProjectedMeasureLabel[]): void;
   getUiSnapshot(): Record<string, unknown>;
 }
 
@@ -46,118 +54,44 @@ const WORKSPACE_LABELS: Record<SioWorkspaceId, string> = {
   endoscopy: 'Nội soi',
 };
 
-const TOOLBOX_HTML: Record<SioWorkspaceId, string> = {
-  explore: `
-    <button type="button" class="sio-tool is-active" data-tool="pick" title="Chọn cấu trúc trong cảnh (Q)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 4 7 16 2.5-6.5L20 11 4 4Z"/></svg>
-      <span>Chọn</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="isolate" title="Cô lập cơ quan đang chọn / Hiện đủ (I)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M3 12h3m12 0h3M12 3v3m0 12v3"/></svg>
-      <span>Cô lập</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="frame" title="Đặt lại góc nhìn tim (F)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-      <span>Khung</span>
-    </button>
-    <div class="sio-tool-sep"></div>
-    <button type="button" class="sio-tool" data-tool="peri" title="Bật/Tắt màng ngoài tim (SIO 11009)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-      <span>Màng</span>
-    </button>
-    <button type="button" class="sio-tool is-active" data-tool="vessels" title="Bật/Tắt 8 nhóm mạch máu lớn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 20V9a5 5 0 0 1 10 0v11M7 13h10"/></svg>
-      <span>Mạch</span>
-    </button>
-  `,
-  lighting: `
-    <button type="button" class="sio-tool" data-tool="spot-add" title="Thêm đèn rọi mới (tối đa 4 đèn)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14M5 12h14"/></svg>
-      <span>+ Đèn</span>
-    </button>
-    <div class="sio-tool-sep"></div>
-    <button type="button" class="sio-tool is-active" data-tool="spot-select" title="Chọn đèn trực tiếp trong Viewport (Q)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 4 7 16 2.5-6.5L20 11 4 4Z"/></svg>
-      <span>Chọn</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="spot-move" title="Đặt vị trí đèn bằng Gizmo 3 trục (G)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2v20M2 12h20m-10-10-3 3m3-3 3 3m-3 17-3-3m3 3 3-3M2 12l3-3m-3 3 3 3m17-3-3-3m3 3-3 3"/></svg>
-      <span>Đặt (G)</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="spot-rotate" title="Xoay hướng chiếu đèn rọi trực tiếp (R)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-      <span>Xoay (R)</span>
-    </button>
-    <div class="sio-tool-sep"></div>
-    <button type="button" class="sio-tool is-active" data-tool="spot-cones" title="Hiện/Ẩn nón đèn rọi và gizmo trên Viewport">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3 4 19h16L12 3Z"/></svg>
-      <span>Nón đèn</span>
-    </button>
-    <button type="button" class="sio-tool is-active" data-tool="shadow" title="Bật/Tắt lượt bóng đổ (chỉ 1 đèn rọi đã chỉ định)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="12 2 15 9 22 9 16.5 13.5 18.5 21 12 16.8 5.5 21 7.5 13.5 2 9 9 9"/></svg>
-      <span>Bóng</span>
-    </button>
-  `,
-  section: `
-    <button type="button" class="sio-tool" data-tool="clip-off" title="Tắt mặt cắt">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="4" y1="20" x2="20" y2="4"/><circle cx="12" cy="12" r="7"/></svg>
-      <span>Tắt cắt</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="clip-X" title="Cắt đứng dọc (Trục X)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="12" y1="3" x2="12" y2="21"/><rect x="4" y="6" width="16" height="12" opacity="0.45"/></svg>
-      <span>Trục X</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="clip-Y" title="Cắt ngang 4 buồng (Trục Y)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="3" y1="12" x2="21" y2="12"/><rect x="6" y="4" width="12" height="16" opacity="0.45"/></svg>
-      <span>Trục Y</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="clip-Z" title="Cắt đứng ngang (Trục Z)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16"/><line x1="4" y1="12" x2="20" y2="12" stroke-dasharray="3 2"/></svg>
-      <span>Trục Z</span>
-    </button>
-    <div class="sio-tool-sep"></div>
-    <button type="button" class="sio-tool is-active" data-tool="stencil" title="Bật/Tắt nắp tiết diện Stencil giữ rỗng 4 buồng">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16"/><rect x="8" y="8" width="8" height="8"/></svg>
-      <span>Stencil</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="slice-ct" title="Bật/Tắt lát Frozen CT 1 mm (Mốc tĩnh 0%)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/></svg>
-      <span>Lát CT</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="slice-rgb" title="Bật/Tắt lát Cryosection RGB 1 mm (Mốc tĩnh 0%)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14l5-4 4 4 3-2 6 4"/></svg>
-      <span>Lát RGB</span>
-    </button>
-  `,
-  endoscopy: `
-    <button type="button" class="sio-tool is-active" data-tool="endo-a" title="Góc A · Mốc bị gờ cơ che">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="8"/><text x="9" y="16" font-size="10" fill="currentColor" stroke="none">A</text></svg>
-      <span>Góc A</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="endo-b" title="Góc B · Lộ mốc trực tiếp">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="8"/><text x="9" y="16" font-size="10" fill="currentColor" stroke="none">B</text></svg>
-      <span>Góc B</span>
-    </button>
-    <div class="sio-tool-sep"></div>
-    <button type="button" class="sio-tool" data-tool="endo-fwd" title="Tiến an toàn trong lòng Nhĩ phải (W)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 19V5m0 0-5 5m5-5 5 5"/></svg>
-      <span>Tiến</span>
-    </button>
-    <button type="button" class="sio-tool" data-tool="endo-back" title="Lùi trong lòng Nhĩ phải (S)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg>
-      <span>Lùi</span>
-    </button>
-    <div class="sio-tool-sep"></div>
-    <button type="button" class="sio-tool" data-tool="endo-graze" title="Chuyển đèn chiếu lướt (52° · Parallax 5.5mm)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3 5 19h14L12 3Z"/></svg>
-      <span>Chiếu lướt</span>
-    </button>
-    <button type="button" class="sio-tool is-active" data-tool="endo-pin" title="Bật/Tắt vi-ghim mốc lát 1420">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="10" r="3"/><path d="M12 2a8 8 0 0 0-8 8c0 5.5 8 12 8 12s8-6.5 8-12a8 8 0 0 0-8-8Z"/></svg>
-      <span>Mốc</span>
-    </button>
-  `,
+const PROPS_TAB_LABELS: Record<PropsTabId, string> = {
+  anatomy: 'Giải phẫu',
+  lighting: 'Đèn rọi',
+  shading: 'Tô bóng GLSL',
+  section: 'Mặt cắt',
+  camera: 'Camera & Nội soi',
 };
+
+const WORKSPACE_DEFAULT_PROP_TAB: Record<SioWorkspaceId, PropsTabId> = {
+  explore: 'anatomy',
+  lighting: 'lighting',
+  section: 'section',
+  endoscopy: 'camera',
+};
+
+const TOOLBOX_LAB_HTML = `
+  <button type="button" class="sio-tool is-active" data-tool="spot-select" title="Chọn đối tượng hoặc đèn rọi (Q / Esc) — Nhấp trực tiếp trên khung nhìn 3D">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 4 7 16 2.5-6.5L20 11 4 4Z"/></svg>
+  </button>
+  <button type="button" class="sio-tool" data-tool="spot-move" title="Di chuyển đèn rọi bằng Gizmo 3 trục (G) — Giữ Shift để giữ nguyên hướng chiếu">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2v20M2 12h20m-10-10-3 3m3-3 3 3m-3 17-3-3m3 3 3-3M2 12l3-3m-3 3 3 3m17-3-3-3m3 3-3 3"/></svg>
+  </button>
+  <button type="button" class="sio-tool" data-tool="spot-rotate" title="Xoay hướng chiếu đèn rọi trực tiếp (R) — Kéo điểm đích của đèn trên 3D">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+  </button>
+  <button type="button" class="sio-tool" data-tool="measure" title="Thước đo 3D theo mm (M) — Nhấp 2 điểm trên bề mặt tim SIO để đo khoảng cách thực">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 17 17 3l4 4L7 21l-4-4Z"/><path d="m14 6 2 2m-5 1 2 2m-5 1 2 2"/></svg>
+  </button>
+  <button type="button" class="sio-tool sio-tool-clear" data-tool="measure-clear" title="Xóa tất cả các đoạn đo 3D hiện có" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6 6 18M6 6l12 12"/></svg>
+  </button>
+`;
+
+const TOOLBOX_ENDO_HTML = `
+  <button type="button" class="sio-tool is-active" data-tool="endo-look" title="Nhìn &amp; di chuyển nội soi (Kéo chuột · W/S/A/D/Q/E) — Chống xuyên thành ≥ 4.0 mm">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
+`;
 
 export function mountSioWorkstation(
   shell: HTMLElement,
@@ -165,24 +99,50 @@ export function mountSioWorkstation(
   sceneManager: SceneManager,
 ): SioWorkstationController {
   const topbar = shell.querySelector<HTMLElement>('#sio-topbar')!;
-  const toolbox = shell.querySelector<HTMLElement>('#sio-toolbox')!;
+  const vpHeader = viewport.querySelector<HTMLElement>('#vp-header')!;
+  const toolbox = viewport.querySelector<HTMLElement>('#sio-toolbox')!;
+  const dockSplitter = shell.querySelector<HTMLElement>('#sio-dock-splitter')!;
   const rightDock = shell.querySelector<HTMLElement>('#sio-right-dock')!;
   const timeline = shell.querySelector<HTMLElement>('#sio-timeline')!;
+  const statusKeys = shell.querySelector<HTMLElement>('#bl-status-keys')!;
+  const statusStatsBtn = shell.querySelector<HTMLButtonElement>('#bl-status-stats')!;
 
   // Viewport Flat HUD overlays (only shown when SIO Workstation is active)
   const hudPill = viewport.querySelector<HTMLElement>('#sio-hud-pill')!;
   const techDrawer = viewport.querySelector<HTMLElement>('#sio-tech-drawer')!;
   const axisTriad = viewport.querySelector<HTMLElement>('#sio-axis-triad')!;
+  const measureLayer = viewport.querySelector<HTMLElement>('#bl-measure-layer')!;
+  const splitCurtain = viewport.querySelector<HTMLElement>('#bl-split-curtain')!;
+  const splitLeftLbl = viewport.querySelector<HTMLElement>('#bl-split-left-lbl')!;
+  const splitBar = viewport.querySelector<HTMLElement>('#bl-split-bar')!;
+  const splitRightSel = viewport.querySelector<HTMLSelectElement>('#bl-split-right-sel')!;
+  splitRightSel.innerHTML = modes
+    .map((m) => `<option value="${m}" ${m === 'Blinn-Phong + SSS' ? 'selected' : ''}>${m}</option>`)
+    .join('');
+
+  let active = false;
+  let workspace: SioWorkspaceId = 'explore';
+  let activePropsTab: PropsTabId = 'anatomy';
+  let propsPinned = false;
+  let lastNonEndoWorkspace: SioWorkspaceId = 'explore';
+  let techHudOpen = false;
+  let dockCollapsed = false;
+  let tPanelVisible = true;
+  let overlaysPopOpen = false;
+  let shadingPopOpen = false;
+  let measureActive = false;
+  let splitEnabled = false;
+  let splitRatio = 0.5;
+  let splitRightMode: Mode = 'Blinn-Phong + SSS';
+  let selectedAnatomyLabel = 'Cụm Tim SIO (Scene)';
+  const undoStack: Array<Record<string, unknown>> = [];
+  const redoStack: Array<Record<string, unknown>> = [];
+
+  const axisGizmo = mountAxisGizmo(axisTriad, sceneManager, () => renderHud());
   const endoPipFrame = viewport.querySelector<HTMLElement>('#endo-pip-frame')!;
   const endoPipBadge = viewport.querySelector<HTMLElement>('#endo-pip-badge')!;
   const endoPipMeta = viewport.querySelector<HTMLElement>('#endo-pip-meta')!;
   const cardHost = viewport.querySelector<HTMLElement>('.fma-card')!;
-
-  let active = false;
-  let workspace: SioWorkspaceId = 'explore';
-  let lastNonEndoWorkspace: SioWorkspaceId = 'explore';
-  let techHudOpen = false;
-  let dockCollapsed = false;
 
   // Mirrored Lab state for instant consistent UI across all 4 workspaces
   let currentShader: Mode = 'Phong';
@@ -198,8 +158,6 @@ export function mountSioWorkstation(
   let sliceMode: SourceSliceMode = 'off';
   let sliceOpacity = 0.92;
   let sliceStatus = 'Chưa bật lát ảnh nguồn (chọn trục cắt X/Y/Z rồi bật CT hoặc RGB).';
-  let periVisible = true;
-  let vesselsVisible = true;
   let lastEndo: EndoscopyStateSnapshot | null = null;
   let lastCardiac: CardiacDynamicState = {
     loaded: false,
@@ -234,236 +192,398 @@ export function mountSioWorkstation(
         <option value="display" selected>Display · 375k</option>
         <option value="reference">Reference · 1.81M</option>
       </select>
-      <button type="button" class="sio-btn" id="sio-tech-hud-btn" aria-expanded="false" aria-controls="sio-tech-drawer">
+      <button type="button" class="sio-btn" id="sio-tech-hud-btn" aria-expanded="false" aria-controls="sio-tech-drawer" title="Bật/Tắt HUD Kỹ thuật (F3)">
         <span id="sio-fps-pill">HUD Kỹ thuật ▾</span>
       </button>
-      <button type="button" class="sio-btn" id="sio-png-btn" title="Xuất ảnh chụp khung nhìn hiện tại (PNG)">PNG</button>
-      <button type="button" class="sio-btn" id="sio-dock-toggle" aria-expanded="true" aria-controls="sio-right-dock" title="Thu gọn/Mở rộng bảng Cây cảnh & Thuộc tính">Dock</button>
+      <button type="button" class="sio-btn" id="sio-png-btn" title="Xuất ảnh chụp khung nhìn hiện tại (F12)">PNG</button>
+      <button type="button" class="sio-btn" id="sio-dock-toggle" aria-expanded="true" aria-controls="sio-right-dock" title="Thu gọn hoặc mở rộng bảng Cây cảnh &amp; Thuộc tính (N)">Dock</button>
+    </div>
+  `;
+
+  vpHeader.innerHTML = `
+    <div class="vp-hd-left">
+      <button type="button" class="vp-hd-btn is-active" id="vp-toggle-t" title="Ẩn/Hiện thanh công cụ thao tác 3D nổi (T)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="3.5" height="11" rx="0.8"/><rect x="7.5" y="2.5" width="6.5" height="11" rx="0.8" opacity="0.45"/></svg>
+      </button>
+      <span class="vp-hd-mode" id="vp-mode-label">Khảo sát 3D</span>
+    </div>
+    <div class="vp-hd-right">
+      <div class="vp-pop-anchor">
+        <button type="button" class="vp-hd-btn" id="vp-overlays-btn" aria-expanded="false" title="Bật/Tắt các lớp hiển thị phụ trợ trên Viewport (Overlays)">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6.2" cy="8" r="3.6"/><circle cx="10.2" cy="8" r="3.6" fill="currentColor" fill-opacity="0.22"/></svg>
+          <span>Overlays ▾</span>
+        </button>
+        <div class="vp-popover" id="vp-overlays-pop" hidden>
+          <div class="vp-pop-title">Viewport Overlays</div>
+          <label class="sio-check"><input type="checkbox" id="ov-cones" checked><span>Nón đèn &amp; Gizmo 3 trục</span></label>
+          <label class="sio-check"><input type="checkbox" id="ov-floor" checked><span>Sàn hứng bóng (Lab Floor)</span></label>
+          <label class="sio-check"><input type="checkbox" id="ov-stencil" checked><span>Nắp tiết diện Stencil (4 buồng)</span></label>
+          <label class="sio-check"><input type="checkbox" id="ov-pin" checked><span>Vi-ghim mốc lát 1420</span></label>
+          <label class="sio-check"><input type="checkbox" id="ov-wireframe"><span>Phủ lưới tam giác (Wireframe Overlay)</span></label>
+        </div>
+      </div>
+      <button type="button" class="vp-hd-btn" id="vp-split-btn" aria-pressed="false" title="Bật/Tắt rèm so sánh trực tiếp 2 mô hình tô bóng A/B trên cùng 1 khung hình">A/B</button>
+      <div class="vp-pop-anchor">
+        <button type="button" class="vp-hd-btn is-active" id="vp-shading-btn" aria-expanded="false" title="Chuyển nhanh 7 mô hình tô bóng GLSL (Z)">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.2"/><path d="M8 2.8A5.2 5.2 0 0 1 8 13.2Z" fill="currentColor" opacity="0.4"/></svg>
+          <span id="vp-shading-label">Phong ▾</span>
+        </button>
+        <div class="vp-popover vp-shading-pop" id="vp-shading-pop" hidden>
+          <div class="vp-pop-title">Viewport Shading (Z)</div>
+          ${modes
+            .map(
+              (m) =>
+                `<button type="button" class="vp-pop-item ${m === currentShader ? 'is-active' : ''}" data-vp-shader="${m}">${m}</button>`,
+            )
+            .join('')}
+        </div>
+      </div>
     </div>
   `;
 
   rightDock.innerHTML = `
-    <section class="sio-pane sio-outliner-pane" aria-label="Cây cảnh">
-      <header class="sio-pane-hd">
-        <span id="sio-outliner-title">Cây cảnh (Outliner)</span>
-        <span id="sio-outliner-badge" class="sio-hd-meta">10 nút</span>
+    <section class="sio-pane sio-outliner-pane" id="sio-outliner-pane" aria-label="Cây cảnh"></section>
+    <div id="sio-pane-splitter" class="bl-splitter bl-splitter-h" role="separator" aria-orientation="horizontal" title="Kéo để thay đổi tỷ lệ Cây cảnh &amp; Thuộc tính · Nhấp đúp để đặt lại mặc định"></div>
+    <section class="sio-pane sio-props-pane" id="sio-props-pane" aria-label="Thuộc tính theo miền">
+      <header class="sio-pane-hd ol-hd-compact">
+        <span id="sio-props-title" class="bl-props-hd-lbl">Thuộc tính</span>
+        <div class="ol-search-inline">
+          <svg class="ol-search-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>
+          </svg>
+          <input type="search" id="bl-props-search" class="ol-search-input" placeholder="Tìm thuộc tính..." aria-label="Tìm nhanh thuộc tính">
+        </div>
+        <span id="sio-props-badge" class="sio-hd-meta">Giải phẫu</span>
       </header>
-      <div class="sio-pane-body" id="sio-outliner-body"></div>
-    </section>
-    <section class="sio-pane sio-props-pane" aria-label="Thuộc tính theo ngữ cảnh">
-      <header class="sio-pane-hd">
-        <span id="sio-props-title">Thuộc tính</span>
-        <span id="sio-props-badge" class="sio-hd-meta">Khảo sát</span>
-      </header>
-      <div class="sio-pane-body">
-        <!-- PROPS 1: EXPLORE -->
-        <div class="sio-prop-view" data-prop-ws="explore">
-          <div class="sio-prop-sec">Cấu trúc đang chọn &amp; Cô lập</div>
-          <p class="sio-note" id="sio-exp-selected">Nhấp vào cơ tim/mạch trên 3D hoặc Cây cảnh để chọn.</p>
-          <div class="sio-grid-2">
-            <button type="button" class="sio-btn" id="sio-btn-isolate">Cô lập (I)</button>
-            <button type="button" class="sio-btn" id="sio-btn-showall">Hiện đủ ngữ cảnh</button>
+      <div class="bl-props-crumb-bar">
+        <span id="bl-props-crumb" class="bl-props-crumb">Scene · Cụm Tim SIO</span>
+        <button type="button" id="bl-props-pin" class="ol-hd-btn" aria-pressed="false" title="Ghim tab thuộc tính hiện tại (không tự chuyển khi chọn đối tượng khác)">📌</button>
+      </div>
+      <div class="bl-props-shell">
+        <nav class="bl-props-nav" role="tablist" aria-label="5 miền thuộc tính chuẩn Blender">
+          <button type="button" class="bl-ptab" data-ptab="shading" data-color="coral" role="tab" aria-selected="false" title="Toàn cảnh · Tô bóng GLSL, Bóng đổ, Render Pass &amp; Quản lý màu">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5A5.5 5.5 0 0 1 8 13.5Z" fill="currentColor" opacity="0.35"/></svg>
+          </button>
+          <button type="button" class="bl-ptab" data-ptab="section" data-color="teal" role="tab" aria-selected="false" title="Toàn cảnh · Mặt cắt giải phẫu &amp; Lát ảnh nguồn CT/RGB">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.2" opacity="0.5"/><line x1="1.8" y1="8" x2="14.2" y2="8" stroke-width="1.8"/></svg>
+          </button>
+          <div class="bl-ptab-sep" aria-hidden="true"></div>
+          <button type="button" class="bl-ptab is-active" data-ptab="anatomy" data-color="orange" role="tab" aria-selected="true" title="Đối tượng · Giải phẫu đang chọn, Cô lập &amp; Metadata SIO">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="8,2.2 13.8,12.8 2.2,12.8"/></svg>
+          </button>
+          <button type="button" class="bl-ptab" data-ptab="lighting" data-color="yellow" role="tab" aria-selected="false" title="Đối tượng · Đèn rọi (Spotlight): Vị trí, hướng, chùm sáng &amp; màu sắc">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="7" r="3"/><path d="M8 1.5v1.3M8 11.5v2.2M3.2 7H1.8M14.2 7h-1.4M4.5 3.5l1 1M11.5 3.5l-1 1"/></svg>
+          </button>
+          <button type="button" class="bl-ptab" data-ptab="camera" data-color="blue" role="tab" aria-selected="false" title="Đối tượng · Camera Lab &amp; Nội soi Nhĩ phải">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.8" y="4.2" width="8.6" height="7.6" rx="1.2"/><path d="m10.4 6.6 3.8-2v6.8l-3.8-2"/></svg>
+          </button>
+        </nav>
+        <div class="sio-pane-body bl-props-body">
+          <!-- TAB 1: ANATOMY / OBJECT ONLY (Zero visibility duplication — Outliner owns visibility!) -->
+          <div class="sio-prop-view" data-prop-tab="anatomy">
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Cấu trúc đang chọn &amp; Cô lập</summary>
+              <div class="bl-acc-body">
+                <p class="sio-note" id="sio-exp-selected">Nhấp vào cơ tim/mạch trên 3D hoặc Cây cảnh để chọn.</p>
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn" id="sio-btn-isolate" title="Cô lập cấu trúc đang chọn (/ hoặc I)">Cô lập (/)</button>
+                  <button type="button" class="sio-btn" id="sio-btn-showall" title="Hiện lại toàn bộ cấu trúc tim (Alt+H)">Hiện đủ (Alt+H)</button>
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Nguồn dữ liệu giải phẫu SIO</summary>
+              <div class="bl-acc-body">
+                <div class="sio-kv-row"><span>Bộ dữ liệu</span><strong>SIO VHM (Zenodo 15882019)</strong></div>
+                <div class="sio-kv-row"><span>Hệ tọa độ</span><strong>SIO-VHM-YUP-METRIC-V1</strong></div>
+                <div class="sio-kv-row"><span>Mã FMA</span><strong>Giữ nguyên nhãn SIO gốc</strong></div>
+              </div>
+            </details>
           </div>
-          <div class="sio-prop-sec">Nhóm cấu trúc nhanh</div>
-          <label class="sio-check"><input type="checkbox" id="ws-peri-chk" checked><span>Màng ngoài tim (SIO 11009)</span></label>
-          <label class="sio-check"><input type="checkbox" id="ws-vessels-chk" checked><span>8 nhóm mạch máu lớn</span></label>
-          <div class="sio-prop-sec">Góc nhìn nhanh &amp; Tô bóng</div>
-          <div class="sio-grid-2">
-            <button type="button" class="sio-btn" id="ws-cam-front">Mặt trước Tim</button>
-            <button type="button" class="sio-btn" id="ws-cam-4ch">Cắt 4 buồng (Y)</button>
-          </div>
-          <label class="sio-field">
-            <span>Mô hình tô bóng GLSL</span>
-            <select id="ws-exp-shader">${modes.map((m) => `<option value="${m}" ${m === currentShader ? 'selected' : ''}>${m}</option>`).join('')}</select>
-          </label>
-          <div class="sio-prop-sec">Nguồn dữ liệu giải phẫu</div>
-          <div class="sio-kv-row"><span>Bộ dữ liệu</span><strong>SIO VHM (Zenodo 15882019)</strong></div>
-          <div class="sio-kv-row"><span>Hệ tọa độ</span><strong>SIO-VHM-YUP-METRIC-V1</strong></div>
-          <div class="sio-kv-row"><span>Mã FMA</span><strong>Giữ nguyên nhãn SIO gốc</strong></div>
-        </div>
 
-        <!-- PROPS 2: MULTI-SPOTLIGHT LIGHTING STUDIO (max 4 spotlights, manual single shadow caster) -->
-        <div class="sio-prop-view" data-prop-ws="lighting" hidden>
-          <div class="sio-prop-sec">Đèn rọi đang chọn</div>
-          <div id="ws-spot-empty" class="sio-note" hidden>Chưa có đèn rọi nào được chọn. Bấm <strong>+ Thêm</strong> ở Cây cảnh hoặc chọn đèn trên Viewport.</div>
-          <div id="ws-spot-editor">
-            <div class="sio-spot-head-row">
-              <input type="text" id="ws-sp-name" class="sio-text-input" maxlength="36" aria-label="Tên đèn rọi đang chọn" placeholder="Tên đèn rọi">
-              <button type="button" class="sio-btn" id="ws-sp-toggle" title="Bật hoặc tắt đèn rọi này">Bật</button>
-              <button type="button" class="sio-btn is-danger" id="ws-sp-delete" title="Xóa đèn rọi đang chọn">Xóa</button>
+          <!-- TAB 2: SPOTLIGHT DATA ONLY (Zero tool buttons, zero overlays, zero shaders!) -->
+          <div class="sio-prop-view" data-prop-tab="lighting" hidden>
+            <div id="ws-spot-empty" class="sio-note" hidden>Chưa có đèn rọi nào được chọn. Bấm <strong>+</strong> ở Cây cảnh hoặc chọn đèn trên Viewport.</div>
+            <div id="ws-spot-editor">
+              <div class="sio-spot-head-row">
+                <input type="text" id="ws-sp-name" class="sio-text-input" maxlength="36" aria-label="Tên đèn rọi đang chọn" placeholder="Tên đèn rọi">
+                <button type="button" class="sio-btn" id="ws-sp-toggle" title="Bật hoặc tắt đèn rọi đang chọn">Bật</button>
+                <button type="button" class="sio-btn is-danger" id="ws-sp-delete" title="Xóa đèn rọi đang chọn (Delete)">Xóa</button>
+              </div>
+              <div class="sio-shadow-card" id="ws-sp-shadow-card">
+                <div class="sio-shadow-role" id="ws-sp-shadow-role">Vai trò: Góp sáng</div>
+                <button type="button" class="sio-btn" id="ws-sp-shadow-btn">★ Đặt làm đèn đổ bóng chính</button>
+              </div>
+              <details class="bl-acc" open>
+                <summary class="bl-acc-hd">Vị trí &amp; Hướng chiếu</summary>
+                <div class="bl-acc-body">
+                  <div class="bl-stack">
+                    <div class="bl-num-field" data-label="Vị trí X" data-unit="m" data-decimals="3" data-sign="1">
+                      <input type="range" id="ws-sp-x" min="-0.45" max="0.50" step="0.005" value="0.21">
+                    </div>
+                    <div class="bl-num-field" data-label="Y" data-unit="m" data-decimals="3" data-sign="1">
+                      <input type="range" id="ws-sp-y" min="0.12" max="0.68" step="0.005" value="0.41">
+                    </div>
+                    <div class="bl-num-field" data-label="Z" data-unit="m" data-decimals="3" data-sign="1">
+                      <input type="range" id="ws-sp-z" min="-0.45" max="0.48" step="0.005" value="0.22">
+                    </div>
+                  </div>
+                  <div class="bl-stack">
+                    <div class="bl-num-field" data-label="Azimuth" data-unit="°" data-decimals="0">
+                      <input type="range" id="ws-sp-az" min="0" max="360" step="1" value="220">
+                    </div>
+                    <div class="bl-num-field" data-label="Elevation" data-unit="°" data-decimals="0">
+                      <input type="range" id="ws-sp-el" min="-85" max="85" step="1" value="-35">
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <details class="bl-acc" open>
+                <summary class="bl-acc-hd">Chùm sáng (Beam)</summary>
+                <div class="bl-acc-body">
+                  <div class="bl-stack">
+                    <div class="bl-num-field" data-label="Cường độ" data-unit="%" data-decimals="0" data-scale="100">
+                      <input type="range" id="ws-sp-int" min="0" max="2.2" step="0.05" value="1.35">
+                    </div>
+                    <div class="bl-num-field" data-label="Góc mở" data-unit="°" data-decimals="0">
+                      <input type="range" id="ws-sp-cone" min="15" max="80" step="1" value="48">
+                    </div>
+                    <div class="bl-num-field" data-label="Penumbra" data-unit="%" data-decimals="0" data-scale="100">
+                      <input type="range" id="ws-sp-pen" min="0" max="0.8" step="0.02" value="0.35">
+                    </div>
+                  </div>
+                  <div class="bl-color-row">
+                    <span class="bl-num-label">Màu đèn</span>
+                    <div class="bl-color-ctrls">
+                      <input type="color" id="ws-sp-color" value="#ffffff" aria-label="Màu đèn rọi đang chọn" title="Chọn màu sắc đèn rọi">
+                      <button type="button" class="sio-mini-btn" data-kelvin="#ffffff" title="Trắng phẫu thuật 6000K">6000K</button>
+                      <button type="button" class="sio-mini-btn" data-kelvin="#fff1d6" title="Trắng ấm 3500K">3500K</button>
+                      <button type="button" class="sio-mini-btn" data-kelvin="#cfe8ff" title="Xanh lạnh đối chiếu">Lạnh</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
             </div>
-            <div class="sio-shadow-card" id="ws-sp-shadow-card">
-              <div class="sio-shadow-role" id="ws-sp-shadow-role">Vai trò: Góp sáng</div>
-              <button type="button" class="sio-btn" id="ws-sp-shadow-btn">★ Đặt làm đèn đổ bóng chính</button>
-            </div>
-            <div class="sio-grid-3">
-              <button type="button" class="sio-btn is-accent" data-sp-tool="select">Chọn (Q)</button>
-              <button type="button" class="sio-btn" data-sp-tool="move">Đặt (G)</button>
-              <button type="button" class="sio-btn" data-sp-tool="rotate">Xoay (R)</button>
-            </div>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Vị trí X (Trái/Phải)</span><output id="ws-sp-x-val">+0.000 m</output></span>
-              <input type="range" id="ws-sp-x" min="-0.45" max="0.50" step="0.005" value="0.21">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Vị trí Y (Cao độ)</span><output id="ws-sp-y-val">+0.000 m</output></span>
-              <input type="range" id="ws-sp-y" min="0.12" max="0.68" step="0.005" value="0.41">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Vị trí Z (Trước/Sau)</span><output id="ws-sp-z-val">+0.000 m</output></span>
-              <input type="range" id="ws-sp-z" min="-0.45" max="0.48" step="0.005" value="0.22">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Hướng chiếu ngang (Azimuth)</span><output id="ws-sp-az-val">0°</output></span>
-              <input type="range" id="ws-sp-az" min="0" max="360" step="1" value="220">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Góc chúi / ngẩng (Elevation)</span><output id="ws-sp-el-val">-35°</output></span>
-              <input type="range" id="ws-sp-el" min="-85" max="85" step="1" value="-35">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Cường độ đèn rọi</span><output id="ws-sp-int-val">135%</output></span>
-              <input type="range" id="ws-sp-int" min="0" max="2.2" step="0.05" value="1.35">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Góc mở chùm sáng (Cone)</span><output id="ws-sp-cone-val">48°</output></span>
-              <input type="range" id="ws-sp-cone" min="15" max="80" step="1" value="48">
-            </label>
-            <label class="sio-slider">
-              <span class="sio-slider-top"><span>Độ mềm viền (Penumbra)</span><output id="ws-sp-pen-val">35%</output></span>
-              <input type="range" id="ws-sp-pen" min="0" max="0.8" step="0.02" value="0.35">
-            </label>
           </div>
-          <div class="sio-prop-sec">Tô bóng GLSL &amp; Bóng toàn cục</div>
-          <label class="sio-field">
-            <span>Shader tô bóng</span>
-            <select id="ws-lit-shader">${modes.map((m) => `<option value="${m}" ${m === currentShader ? 'selected' : ''}>${m}</option>`).join('')}</select>
-          </label>
-          <p class="sio-note" id="ws-lit-cite">${SHADER_CITES[currentShader]}</p>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Ánh sáng môi trường (Ambient)</span><output id="ws-again-val">100%</output></span>
-            <input type="range" id="ws-again" min="0" max="1.5" step="0.05" value="1">
-          </label>
-          <label class="sio-check"><input type="checkbox" id="ws-shadow-chk" checked><span>Bật lượt bóng đổ (Shadow Map 2048 · 1 đèn)</span></label>
-          <label class="sio-check"><input type="checkbox" id="ws-cones-chk" checked><span>Hiển thị nón đèn &amp; gizmo trên Viewport</span></label>
-          <div class="sio-prop-sec">Tách thành phần phản xạ (Ablation)</div>
-          <div class="sio-grid-2">
-            <label class="sio-check"><input type="checkbox" id="ws-t-amb" checked><span>Ambient</span></label>
-            <label class="sio-check"><input type="checkbox" id="ws-t-diff" checked><span>Diffuse</span></label>
-            <label class="sio-check"><input type="checkbox" id="ws-t-spec" checked><span>Specular</span></label>
-            <label class="sio-check"><input type="checkbox" id="ws-t-sss" checked><span>SSS</span></label>
-          </div>
-        </div>
 
-        <!-- PROPS 3: SECTION & SOURCE SLICES -->
-        <div class="sio-prop-view" data-prop-ws="section" hidden>
-          <div class="sio-prop-sec">Mặt cắt giải phẫu [VIO04]</div>
-          <div class="sio-grid-4">
-            <button type="button" class="sio-btn is-accent" data-clip-axis="off">Tắt</button>
-            <button type="button" class="sio-btn" data-clip-axis="X">Trục X</button>
-            <button type="button" class="sio-btn" data-clip-axis="Y">Trục Y</button>
-            <button type="button" class="sio-btn" data-clip-axis="Z">Trục Z</button>
+          <!-- TAB 3: SHADING & GLOBAL RENDERING ONLY (Blender EEVEE Render Tree) -->
+          <div class="sio-prop-view" data-prop-tab="shading" hidden>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Mô hình tô bóng GLSL</summary>
+              <div class="bl-acc-body">
+                <label class="sio-field">
+                  <span>Shader tô bóng</span>
+                  <select id="ws-lit-shader">${modes.map((m) => `<option value="${m}" ${m === currentShader ? 'selected' : ''}>${m}</option>`).join('')}</select>
+                </label>
+                <p class="sio-note" id="ws-lit-cite">${SHADER_CITES[currentShader]}</p>
+                <div class="bl-num-field" data-label="Ambient" data-unit="%" data-decimals="0" data-scale="100">
+                  <input type="range" id="ws-again" min="0" max="1.5" step="0.05" value="1">
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd bl-acc-chk-hd">
+                <input type="checkbox" id="ws-shadow-chk" checked aria-label="Bật tắt lượt bóng đổ">
+                <span>Bóng đổ (Shadow Map)</span>
+              </summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn" data-sh-res="1024" title="Shadow Map 1024×1024 (nhẹ GPU hơn)">1024 px</button>
+                  <button type="button" class="sio-btn is-accent" data-sh-res="2048" title="Shadow Map 2048×2048 (viền bóng sắc nét)">2048 px</button>
+                </div>
+                <details class="bl-acc bl-acc-sub">
+                  <summary class="bl-acc-hd">Nâng cao · Shadow Bias [WIL78]</summary>
+                  <div class="bl-acc-body">
+                    <div class="bl-stack">
+                      <div class="bl-num-field" data-label="Depth Bias" data-unit="" data-decimals="4">
+                        <input type="range" id="ws-sh-bias" min="0" max="0.005" step="0.0001" value="0.0011">
+                      </div>
+                      <div class="bl-num-field" data-label="Normal Bias" data-unit="" data-decimals="4">
+                        <input type="range" id="ws-sh-nbias" min="0" max="0.004" step="0.0001" value="0.0004">
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </details>
+            <details class="bl-acc">
+              <summary class="bl-acc-hd">Render Pass chẩn đoán</summary>
+              <div class="bl-acc-body">
+                <label class="sio-field">
+                  <span>Kênh xuất (Pass)</span>
+                  <select id="ws-debug-pass">
+                    <option value="0" selected>Combined (Tổng hợp)</option>
+                    <option value="1">World Normals (Pháp tuyến RGB)</option>
+                    <option value="2">Shadow Only (Vùng bóng [WIL78])</option>
+                    <option value="3">Depth Z (Bản đồ độ sâu)</option>
+                    <option value="4">Face Orientation (Ngoài Xanh / Trong Đỏ)</option>
+                  </select>
+                </label>
+              </div>
+            </details>
+            <details class="bl-acc">
+              <summary class="bl-acc-hd">Tách thành phần phản xạ (Ablation)</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-2">
+                  <label class="sio-check"><input type="checkbox" id="ws-t-amb" checked><span>Ambient</span></label>
+                  <label class="sio-check"><input type="checkbox" id="ws-t-diff" checked><span>Diffuse</span></label>
+                  <label class="sio-check"><input type="checkbox" id="ws-t-spec" checked><span>Specular</span></label>
+                  <label class="sio-check"><input type="checkbox" id="ws-t-sss" checked><span>SSS</span></label>
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc">
+              <summary class="bl-acc-hd">Quản lý màu (Color Management)</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn is-accent" data-tm-mode="aces" title="Tone mapping ACES Filmic chống cháy sáng">ACES Filmic</button>
+                  <button type="button" class="sio-btn" data-tm-mode="linear" title="Linear Raw (không nén sáng)">Linear Raw</button>
+                </div>
+                <div class="bl-num-field" data-label="Exposure" data-unit="EV" data-decimals="2">
+                  <input type="range" id="ws-exposure" min="0.4" max="2.2" step="0.05" value="1.15">
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc">
+              <summary class="bl-acc-hd">Kịch bản Thực nghiệm (JSON)</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn" id="ws-preset-save" title="Lưu toàn bộ cấu hình Camera/Đèn/Shader/Pha ra tệp JSON">Lưu JSON</button>
+                  <button type="button" class="sio-btn" id="ws-preset-load" title="Nạp lại kịch bản thực nghiệm từ tệp JSON">Nạp JSON</button>
+                </div>
+                <input type="file" id="ws-preset-file" accept=".json,application/json" hidden>
+              </div>
+            </details>
           </div>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Vị trí mặt cắt (Offset)</span><output id="ws-clip-val">Tắt</output></span>
-            <input type="range" id="ws-clip-off" min="-0.085" max="0.330" step="0.001" value="0.1965" disabled>
-          </label>
-          <div class="sio-prop-sec">Lát cắt nhanh qua 4 buồng tim</div>
-          <div class="sio-grid-2">
-            <button type="button" class="sio-btn" id="ws-qsec-y">Cắt ngang (Y)</button>
-            <button type="button" class="sio-btn" id="ws-qsec-z">Đứng ngang (Z)</button>
-            <button type="button" class="sio-btn" id="ws-qsec-x">Đứng dọc (X)</button>
-            <button type="button" class="sio-btn" id="ws-qsec-cam">Góc nhìn Tim</button>
-          </div>
-          <label class="sio-check"><input type="checkbox" id="ws-stencil-chk" checked><span>Nắp tiết diện Stencil (giữ rỗng 4 buồng)</span></label>
-          <div class="sio-prop-sec">Lát ảnh nguồn SIO (1 mm · Unlit)</div>
-          <div class="sio-grid-3">
-            <button type="button" class="sio-btn is-accent" data-slice-mode="off">Tắt</button>
-            <button type="button" class="sio-btn" data-slice-mode="ct">Frozen CT</button>
-            <button type="button" class="sio-btn" data-slice-mode="rgb">Cryo RGB</button>
-          </div>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Độ mờ đục lát ảnh nguồn</span><output id="ws-slice-op-val">92%</output></span>
-            <input type="range" id="ws-slice-op" min="0.1" max="1" step="0.02" value="0.92">
-          </label>
-          <p class="sio-note" id="ws-slice-note">${sliceStatus}</p>
-        </div>
 
-        <!-- PROPS 4: ENDOSCOPY STAGE 1 -->
-        <div class="sio-prop-view" data-prop-ws="endoscopy" hidden>
-          <div class="sio-prop-sec">Nội soi Nhĩ phải · SIO 11012 (GĐ 1 Tĩnh)</div>
-          <p class="sio-note" id="ws-endo-tel">FOV ${SIO_RA_ENDOSCOPY_CONFIG.fovDeg}° · Near 1.2 mm · Kéo chuột hoặc phím W/S/A/D/Q/E.</p>
-          <div class="sio-prop-sec">Ca đối chiếu che khuất &amp; lộ mốc (Lát 1420)</div>
-          <div class="sio-grid-2">
-            <button type="button" class="sio-btn" id="ws-endo-a">Góc A · Bị che</button>
-            <button type="button" class="sio-btn" id="ws-endo-b">Góc B · Lộ mốc</button>
+          <!-- TAB 4: SECTION & SOURCE SLICES ONLY -->
+          <div class="sio-prop-view" data-prop-tab="section" hidden>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Mặt cắt giải phẫu [VIO04]</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-4">
+                  <button type="button" class="sio-btn is-accent" data-clip-axis="off">Tắt</button>
+                  <button type="button" class="sio-btn" data-clip-axis="X">Trục X</button>
+                  <button type="button" class="sio-btn" data-clip-axis="Y">Trục Y</button>
+                  <button type="button" class="sio-btn" data-clip-axis="Z">Trục Z</button>
+                </div>
+                <div class="bl-num-field" data-label="Vị trí cắt" data-unit="m" data-decimals="3" data-sign="1">
+                  <input type="range" id="ws-clip-off" min="-0.085" max="0.330" step="0.001" value="0.1965" disabled>
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Lát cắt nhanh qua 4 buồng</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-3">
+                  <button type="button" class="sio-btn" id="ws-qsec-y">Ngang (Y)</button>
+                  <button type="button" class="sio-btn" id="ws-qsec-z">Trán (Z)</button>
+                  <button type="button" class="sio-btn" id="ws-qsec-x">Dọc (X)</button>
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Lát ảnh nguồn SIO (1 mm · Unlit)</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-3">
+                  <button type="button" class="sio-btn is-accent" data-slice-mode="off">Tắt</button>
+                  <button type="button" class="sio-btn" data-slice-mode="ct">Frozen CT</button>
+                  <button type="button" class="sio-btn" data-slice-mode="rgb">Cryo RGB</button>
+                </div>
+                <div class="bl-num-field" data-label="Độ mờ đục" data-unit="%" data-decimals="0" data-scale="100">
+                  <input type="range" id="ws-slice-op" min="0.1" max="1" step="0.02" value="0.92">
+                </div>
+                <p class="sio-note" id="ws-slice-note">${sliceStatus}</p>
+              </div>
+            </details>
           </div>
-          <div class="sio-prop-sec">Di chuyển an toàn (chống xuyên thành)</div>
-          <div class="sio-grid-3">
-            <button type="button" class="sio-btn" id="ws-endo-fwd">↑ Tiến</button>
-            <button type="button" class="sio-btn" id="ws-endo-back">↓ Lùi</button>
-            <button type="button" class="sio-btn" id="ws-endo-yl">↺ Trái</button>
-            <button type="button" class="sio-btn" id="ws-endo-yr">↻ Phải</button>
-            <button type="button" class="sio-btn" id="ws-endo-pu">⤴ Ngẩng</button>
-            <button type="button" class="sio-btn" id="ws-endo-pd">⤵ Cúi</button>
+
+          <!-- TAB 5: CAMERA & STAGE 1 ENDOSCOPY ONLY -->
+          <div class="sio-prop-view" data-prop-tab="camera" hidden>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Camera Lab chính (FOV 45°)</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn" id="ws-cam-front" title="Đặt lại góc nhìn mặt trước cụm tim">Mặt trước Tim</button>
+                  <button type="button" class="sio-btn" id="ws-cam-4ch" title="Mở lát cắt ngang 4 buồng (Y) và hướng camera trực diện">Cắt 4 buồng (Y)</button>
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc" open>
+              <summary class="bl-acc-hd">Nội soi Nhĩ phải · SIO 11012</summary>
+              <div class="bl-acc-body">
+                <p class="sio-note" id="ws-endo-tel">FOV ${SIO_RA_ENDOSCOPY_CONFIG.fovDeg}° · Near 1.2 mm · Kéo chuột hoặc phím W/S/A/D/Q/E.</p>
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn" id="ws-endo-a">Góc A · Bị che</button>
+                  <button type="button" class="sio-btn" id="ws-endo-b">Góc B · Lộ mốc</button>
+                </div>
+                <div class="sio-grid-3">
+                  <button type="button" class="sio-btn" id="ws-endo-fwd">↑ Tiến</button>
+                  <button type="button" class="sio-btn" id="ws-endo-back">↓ Lùi</button>
+                  <button type="button" class="sio-btn" id="ws-endo-yl">↺ Trái</button>
+                  <button type="button" class="sio-btn" id="ws-endo-yr">↻ Phải</button>
+                  <button type="button" class="sio-btn" id="ws-endo-pu">⤴ Ngẩng</button>
+                  <button type="button" class="sio-btn" id="ws-endo-pd">⤵ Cúi</button>
+                </div>
+              </div>
+            </details>
+            <details class="bl-acc" id="ws-endo-torch-acc" open>
+              <summary class="bl-acc-hd">Đèn rọi nội soi (Torch)</summary>
+              <div class="bl-acc-body">
+                <div class="sio-grid-2">
+                  <button type="button" class="sio-btn" id="ws-endo-coax">Đồng trục (44°)</button>
+                  <button type="button" class="sio-btn" id="ws-endo-graze">Chiếu lướt (52°)</button>
+                </div>
+                <div class="bl-stack">
+                  <div class="bl-num-field" data-label="Lệch ngang" data-unit="°" data-decimals="0">
+                    <input type="range" id="ws-ety" min="-28" max="28" step="1" value="0">
+                  </div>
+                  <div class="bl-num-field" data-label="Lệch dọc" data-unit="°" data-decimals="0">
+                    <input type="range" id="ws-etp" min="-24" max="24" step="1" value="0">
+                  </div>
+                  <div class="bl-num-field" data-label="Góc mở" data-unit="°" data-decimals="0">
+                    <input type="range" id="ws-etc" min="18" max="64" step="1" value="44">
+                  </div>
+                  <div class="bl-num-field" data-label="Cường độ" data-unit="%" data-decimals="0" data-scale="100">
+                    <input type="range" id="ws-eti" min="0.4" max="2.4" step="0.05" value="1.25">
+                  </div>
+                  <div class="bl-num-field" data-label="Parallax" data-unit="mm" data-decimals="1">
+                    <input type="range" id="ws-etpar" min="0" max="6.0" step="0.1" value="0.4">
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
-          <div class="sio-prop-sec">Đèn rọi nội soi (giữ camera cố định)</div>
-          <div class="sio-grid-2">
-            <button type="button" class="sio-btn" id="ws-endo-coax">Đồng trục (44°)</button>
-            <button type="button" class="sio-btn" id="ws-endo-graze">Chiếu lướt (52°)</button>
-          </div>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Lệch ngang tia đèn (Yaw)</span><output id="ws-ety-val">0°</output></span>
-            <input type="range" id="ws-ety" min="-28" max="28" step="1" value="0">
-          </label>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Lệch dọc tia đèn (Pitch)</span><output id="ws-etp-val">0°</output></span>
-            <input type="range" id="ws-etp" min="-24" max="24" step="1" value="0">
-          </label>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Góc mở chùm sáng (Cone)</span><output id="ws-etc-val">44°</output></span>
-            <input type="range" id="ws-etc" min="18" max="64" step="1" value="44">
-          </label>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Cường độ đèn soi</span><output id="ws-eti-val">125%</output></span>
-            <input type="range" id="ws-eti" min="0.4" max="2.4" step="0.05" value="1.25">
-          </label>
-          <label class="sio-slider">
-            <span class="sio-slider-top"><span>Kênh quang (Parallax · Tạo bóng)</span><output id="ws-etpar-val">0.4 mm</output></span>
-            <input type="range" id="ws-etpar" min="0" max="6.0" step="0.1" value="0.4">
-          </label>
-          <label class="sio-check"><input type="checkbox" id="ws-endo-pin" checked><span>Đánh dấu mốc lát 1420 trong buồng</span></label>
         </div>
       </div>
     </section>
   `;
 
-  timeline.innerHTML = `
-    <div class="sio-tl-active" id="sio-tl-active">
-      <div class="sio-tl-controls">
-        <button type="button" class="sio-btn is-accent" id="tl-play" aria-pressed="false">▶ Phát</button>
-        <button type="button" class="sio-btn" id="tl-static">↺ Tĩnh 0%</button>
-        <button type="button" class="sio-btn" id="tl-ed">ED 0%</button>
-        <button type="button" class="sio-btn" id="tl-es">ES 40%</button>
-        <select id="tl-bpm" class="sio-select-compact" aria-label="Tốc độ nhịp tim minh họa">
-          <option value="36">36 bpm</option>
-          <option value="60" selected>60 bpm</option>
-          <option value="90">90 bpm</option>
-        </select>
-      </div>
-      <div class="sio-tl-scrubber">
-        <div class="sio-tl-ticks" aria-hidden="true">
-          <span class="is-key">0% ED</span><span>20%</span><span class="is-key">40% ES</span><span>60%</span><span>80%</span><span>100%</span>
-        </div>
-        <input type="range" id="tl-phase" aria-label="Tua pha chu kỳ tim CONRAD 10 pha" min="0" max="0.99" step="0.01" value="0">
-      </div>
-      <div class="sio-tl-readout" id="tl-readout"><strong>0% ED</strong> · Tĩnh tham chiếu (CONRAD 0.0/10)</div>
-    </div>
-    <div class="sio-tl-locked" id="sio-tl-locked" hidden>
-      <span class="sio-tl-lock-badge" id="sio-tl-lock-text">🔒 Đang giữ mốc tĩnh tham chiếu (0% · ED)</span>
-      <button type="button" class="sio-btn is-accent" id="sio-tl-unlock">Quay về chế độ động</button>
-    </div>
-  `;
+  const timelineBar = createTimelineBar(timeline, {
+    onTogglePlay: () => sceneManager.setCardiacPlaying(!lastCardiac.playing),
+    onJumpStaticEd: () => sceneManager.resetCardiacStatic(),
+    onJumpEs: () => sceneManager.setCardiacPhase(0.4),
+    onSetBpm: (bpm) => sceneManager.setCardiacSpeedBpm(bpm),
+    onScrubPhase: (phase01) => sceneManager.setCardiacPhase(phase01),
+    onUnlock: () => {
+      void (async () => {
+        if (workspace === 'endoscopy') {
+          await setWorkspace(lastNonEndoWorkspace);
+        } else if (sliceMode !== 'off') {
+          await applySliceMode('off');
+        } else if (sceneManager.getSioMeshVariant() === 'reference') {
+          topVariant.value = 'display';
+          await sceneManager.setSioMeshVariant('display');
+          renderTimeline();
+          renderHud();
+        }
+      })();
+    },
+  });
+
+  // Wire Blender Area Splitters (Viewport <-> Dock & Outliner <-> Properties)
+  const paneSplitter = rightDock.querySelector<HTMLElement>('#sio-pane-splitter')!;
+  attachAreaSplitters(shell, dockSplitter, rightDock, paneSplitter);
 
   // Query wired elements
   const wsTabs = Array.from(topbar.querySelectorAll<HTMLButtonElement>('.sio-ws-tab'));
@@ -473,20 +593,36 @@ export function mountSioWorkstation(
   const pngBtn = topbar.querySelector<HTMLButtonElement>('#sio-png-btn')!;
   const dockToggle = topbar.querySelector<HTMLButtonElement>('#sio-dock-toggle')!;
 
-  const outlinerTitle = rightDock.querySelector<HTMLElement>('#sio-outliner-title')!;
-  const outlinerBadge = rightDock.querySelector<HTMLElement>('#sio-outliner-badge')!;
-  const outlinerBody = rightDock.querySelector<HTMLElement>('#sio-outliner-body')!;
-  const propsTitle = rightDock.querySelector<HTMLElement>('#sio-props-title')!;
+  const outlinerPane = rightDock.querySelector<HTMLElement>('#sio-outliner-pane')!;
+  const propsPane = rightDock.querySelector<HTMLElement>('#sio-props-pane')!;
   const propsBadge = rightDock.querySelector<HTMLElement>('#sio-props-badge')!;
-  const propViews = Array.from(rightDock.querySelectorAll<HTMLElement>('.sio-prop-view'));
+  const propsSearchInput = rightDock.querySelector<HTMLInputElement>('#bl-props-search')!;
+  const propsCrumb = rightDock.querySelector<HTMLElement>('#bl-props-crumb')!;
+  const propsPinBtn = rightDock.querySelector<HTMLButtonElement>('#bl-props-pin')!;
+  const propTabs = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-ptab]'));
+  const propViews = Array.from(rightDock.querySelectorAll<HTMLElement>('[data-prop-tab]'));
+  const scrubBars = enhanceScrubBars(propsPane);
+
+  // Viewport Header controls
+  const vpToggleT = vpHeader.querySelector<HTMLButtonElement>('#vp-toggle-t')!;
+  const vpModeLabel = vpHeader.querySelector<HTMLElement>('#vp-mode-label')!;
+  const vpOverlaysBtn = vpHeader.querySelector<HTMLButtonElement>('#vp-overlays-btn')!;
+  const vpOverlaysPop = vpHeader.querySelector<HTMLElement>('#vp-overlays-pop')!;
+  const ovCones = vpHeader.querySelector<HTMLInputElement>('#ov-cones')!;
+  const ovFloor = vpHeader.querySelector<HTMLInputElement>('#ov-floor')!;
+  const ovStencil = vpHeader.querySelector<HTMLInputElement>('#ov-stencil')!;
+  const ovPin = vpHeader.querySelector<HTMLInputElement>('#ov-pin')!;
+  const ovWireframe = vpHeader.querySelector<HTMLInputElement>('#ov-wireframe')!;
+  const vpSplitBtn = vpHeader.querySelector<HTMLButtonElement>('#vp-split-btn')!;
+  const vpShadingBtn = vpHeader.querySelector<HTMLButtonElement>('#vp-shading-btn')!;
+  const vpShadingLabel = vpHeader.querySelector<HTMLElement>('#vp-shading-label')!;
+  const vpShadingPop = vpHeader.querySelector<HTMLElement>('#vp-shading-pop')!;
+  const vpShaderItems = Array.from(vpHeader.querySelectorAll<HTMLButtonElement>('[data-vp-shader]'));
 
   // Explore controls
   const expSelected = rightDock.querySelector<HTMLElement>('#sio-exp-selected')!;
   const btnIsolate = rightDock.querySelector<HTMLButtonElement>('#sio-btn-isolate')!;
   const btnShowAll = rightDock.querySelector<HTMLButtonElement>('#sio-btn-showall')!;
-  const periChk = rightDock.querySelector<HTMLInputElement>('#ws-peri-chk')!;
-  const vesselsChk = rightDock.querySelector<HTMLInputElement>('#ws-vessels-chk')!;
-  const expShader = rightDock.querySelector<HTMLSelectElement>('#ws-exp-shader')!;
 
   // Lighting / Multi-Spotlight controls
   const spotEmpty = rightDock.querySelector<HTMLElement>('#ws-spot-empty')!;
@@ -497,30 +633,30 @@ export function mountSioWorkstation(
   const spShadowCard = rightDock.querySelector<HTMLElement>('#ws-sp-shadow-card')!;
   const spShadowRole = rightDock.querySelector<HTMLElement>('#ws-sp-shadow-role')!;
   const spShadowBtn = rightDock.querySelector<HTMLButtonElement>('#ws-sp-shadow-btn')!;
-  const spToolBtns = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-sp-tool]'));
   const spX = rightDock.querySelector<HTMLInputElement>('#ws-sp-x')!;
-  const spXVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-x-val')!;
   const spY = rightDock.querySelector<HTMLInputElement>('#ws-sp-y')!;
-  const spYVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-y-val')!;
   const spZ = rightDock.querySelector<HTMLInputElement>('#ws-sp-z')!;
-  const spZVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-z-val')!;
   const spAz = rightDock.querySelector<HTMLInputElement>('#ws-sp-az')!;
-  const spAzVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-az-val')!;
   const spEl = rightDock.querySelector<HTMLInputElement>('#ws-sp-el')!;
-  const spElVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-el-val')!;
   const spInt = rightDock.querySelector<HTMLInputElement>('#ws-sp-int')!;
-  const spIntVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-int-val')!;
   const spCone = rightDock.querySelector<HTMLInputElement>('#ws-sp-cone')!;
-  const spConeVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-cone-val')!;
   const spPen = rightDock.querySelector<HTMLInputElement>('#ws-sp-pen')!;
-  const spPenVal = rightDock.querySelector<HTMLOutputElement>('#ws-sp-pen-val')!;
+  const spColor = rightDock.querySelector<HTMLInputElement>('#ws-sp-color')!;
+  const kelvinBtns = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-kelvin]'));
 
   const litShader = rightDock.querySelector<HTMLSelectElement>('#ws-lit-shader')!;
   const litCite = rightDock.querySelector<HTMLElement>('#ws-lit-cite')!;
   const again = rightDock.querySelector<HTMLInputElement>('#ws-again')!;
-  const againVal = rightDock.querySelector<HTMLOutputElement>('#ws-again-val')!;
   const shadowChk = rightDock.querySelector<HTMLInputElement>('#ws-shadow-chk')!;
-  const conesChk = rightDock.querySelector<HTMLInputElement>('#ws-cones-chk')!;
+  const shResBtns = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-sh-res]'));
+  const shBiasInput = rightDock.querySelector<HTMLInputElement>('#ws-sh-bias')!;
+  const shNBiasInput = rightDock.querySelector<HTMLInputElement>('#ws-sh-nbias')!;
+  const debugPassSel = rightDock.querySelector<HTMLSelectElement>('#ws-debug-pass')!;
+  const tmModeBtns = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-tm-mode]'));
+  const exposureInput = rightDock.querySelector<HTMLInputElement>('#ws-exposure')!;
+  const presetSaveBtn = rightDock.querySelector<HTMLButtonElement>('#ws-preset-save')!;
+  const presetLoadBtn = rightDock.querySelector<HTMLButtonElement>('#ws-preset-load')!;
+  const presetFileInput = rightDock.querySelector<HTMLInputElement>('#ws-preset-file')!;
   const tAmb = rightDock.querySelector<HTMLInputElement>('#ws-t-amb')!;
   const tDiff = rightDock.querySelector<HTMLInputElement>('#ws-t-diff')!;
   const tSpec = rightDock.querySelector<HTMLInputElement>('#ws-t-spec')!;
@@ -529,11 +665,8 @@ export function mountSioWorkstation(
   // Section controls
   const clipAxisBtns = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-clip-axis]'));
   const clipOffInput = rightDock.querySelector<HTMLInputElement>('#ws-clip-off')!;
-  const clipOffVal = rightDock.querySelector<HTMLOutputElement>('#ws-clip-val')!;
-  const stencilChk = rightDock.querySelector<HTMLInputElement>('#ws-stencil-chk')!;
   const sliceModeBtns = Array.from(rightDock.querySelectorAll<HTMLButtonElement>('[data-slice-mode]'));
   const sliceOpInput = rightDock.querySelector<HTMLInputElement>('#ws-slice-op')!;
-  const sliceOpVal = rightDock.querySelector<HTMLOutputElement>('#ws-slice-op-val')!;
   const sliceNote = rightDock.querySelector<HTMLElement>('#ws-slice-note')!;
 
   // Endoscopy controls
@@ -543,36 +676,117 @@ export function mountSioWorkstation(
   const endoCoax = rightDock.querySelector<HTMLButtonElement>('#ws-endo-coax')!;
   const endoGraze = rightDock.querySelector<HTMLButtonElement>('#ws-endo-graze')!;
   const ety = rightDock.querySelector<HTMLInputElement>('#ws-ety')!;
-  const etyVal = rightDock.querySelector<HTMLOutputElement>('#ws-ety-val')!;
   const etp = rightDock.querySelector<HTMLInputElement>('#ws-etp')!;
-  const etpVal = rightDock.querySelector<HTMLOutputElement>('#ws-etp-val')!;
   const etc = rightDock.querySelector<HTMLInputElement>('#ws-etc')!;
-  const etcVal = rightDock.querySelector<HTMLOutputElement>('#ws-etc-val')!;
   const eti = rightDock.querySelector<HTMLInputElement>('#ws-eti')!;
-  const etiVal = rightDock.querySelector<HTMLOutputElement>('#ws-eti-val')!;
   const etpar = rightDock.querySelector<HTMLInputElement>('#ws-etpar')!;
-  const etparVal = rightDock.querySelector<HTMLOutputElement>('#ws-etpar-val')!;
-  const endoPin = rightDock.querySelector<HTMLInputElement>('#ws-endo-pin')!;
 
-  // Timeline controls
-  const tlActive = timeline.querySelector<HTMLElement>('#sio-tl-active')!;
-  const tlLocked = timeline.querySelector<HTMLElement>('#sio-tl-locked')!;
-  const tlLockText = timeline.querySelector<HTMLElement>('#sio-tl-lock-text')!;
-  const tlUnlockBtn = timeline.querySelector<HTMLButtonElement>('#sio-tl-unlock')!;
-  const tlPlay = timeline.querySelector<HTMLButtonElement>('#tl-play')!;
-  const tlStatic = timeline.querySelector<HTMLButtonElement>('#tl-static')!;
-  const tlEd = timeline.querySelector<HTMLButtonElement>('#tl-ed')!;
-  const tlEs = timeline.querySelector<HTMLButtonElement>('#tl-es')!;
-  const tlBpm = timeline.querySelector<HTMLSelectElement>('#tl-bpm')!;
-  const tlPhase = timeline.querySelector<HTMLInputElement>('#tl-phase')!;
-  const tlReadout = timeline.querySelector<HTMLElement>('#tl-readout')!;
+  const updatePropsCrumb = () => {
+    if (activePropsTab === 'lighting') {
+      const sel = lastSpots.lights.find((l) => l.id === lastSpots.selectedId);
+      propsCrumb.textContent = sel ? `☀ ${sel.name}` : '☀ Chưa chọn đèn rọi';
+    } else if (activePropsTab === 'anatomy') {
+      propsCrumb.textContent = `△ ${selectedAnatomyLabel}`;
+    } else if (activePropsTab === 'shading') {
+      propsCrumb.textContent = `◐ Scene · ${currentShader}`;
+    } else if (activePropsTab === 'section') {
+      propsCrumb.textContent = `⊟ Mặt cắt · ${clipAxis === 'off' ? 'Tắt' : clipAxis}`;
+    } else {
+      propsCrumb.textContent = workspace === 'endoscopy' ? '🎥 Camera Nội soi (FOV 68°)' : '🎥 Camera Lab (FOV 45°)';
+    }
+  };
+
+  const setPropsTab = (tab: PropsTabId, force = false) => {
+    if (propsPinned && !force) {
+      updatePropsCrumb();
+      return;
+    }
+    activePropsTab = tab;
+    propTabs.forEach((btn) => {
+      const isAct = btn.dataset.ptab === tab;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', String(isAct));
+    });
+    propViews.forEach((v) => {
+      v.hidden = v.dataset.propTab !== tab;
+    });
+    propsBadge.textContent = PROPS_TAB_LABELS[tab];
+    updatePropsCrumb();
+    scrubBars.syncAll();
+  };
+
+  propTabs.forEach((btn) => {
+    btn.addEventListener('click', () => setPropsTab(btn.dataset.ptab as PropsTabId, true));
+  });
+
+  propsPinBtn.addEventListener('click', () => {
+    propsPinned = !propsPinned;
+    propsPinBtn.classList.toggle('is-active', propsPinned);
+    propsPinBtn.setAttribute('aria-pressed', String(propsPinned));
+  });
+
+  propsSearchInput.addEventListener('input', () => {
+    const q = propsSearchInput.value.toLowerCase().trim();
+    const allAccs = Array.from(propsPane.querySelectorAll<HTMLDetailsElement>('.bl-acc'));
+    if (!q) {
+      allAccs.forEach((acc) => { acc.hidden = false; });
+      setPropsTab(activePropsTab, true);
+      return;
+    }
+    let firstMatchTab: PropsTabId | null = null;
+    for (const view of propViews) {
+      const tabId = view.dataset.propTab as PropsTabId;
+      let tabHasMatch = false;
+      view.querySelectorAll<HTMLDetailsElement>('.bl-acc').forEach((acc) => {
+        const hit = (acc.textContent ?? '').toLowerCase().includes(q);
+        acc.hidden = !hit;
+        if (hit) {
+          acc.open = true;
+          tabHasMatch = true;
+        }
+      });
+      if (tabHasMatch && !firstMatchTab) firstMatchTab = tabId;
+    }
+    if (firstMatchTab) setPropsTab(firstMatchTab, true);
+  });
+
+  const pushUndoSnapshot = () => {
+    undoStack.push(sceneManager.exportScenePreset());
+    if (undoStack.length > 25) undoStack.shift();
+    redoStack.length = 0;
+  };
+
+  const closeViewportPopovers = () => {
+    overlaysPopOpen = false;
+    shadingPopOpen = false;
+    vpOverlaysPop.hidden = true;
+    vpShadingPop.hidden = true;
+    vpOverlaysBtn.setAttribute('aria-expanded', 'false');
+    vpShadingBtn.setAttribute('aria-expanded', 'false');
+  };
+
+  const syncOverlaysUi = () => {
+    ovCones.checked = lastSpots.conesVisible;
+    ovFloor.checked = sceneManager.isLabFloorVisible();
+    ovStencil.checked = stencilOn;
+    ovPin.checked = lastEndo?.landmarkPinVisible ?? true;
+  };
+
+  const syncTPanelVisibility = () => {
+    toolbox.hidden = !active || !tPanelVisible;
+    viewport.classList.toggle('is-tpanel-hidden', !tPanelVisible);
+    vpToggleT.classList.toggle('is-active', tPanelVisible);
+  };
 
   const syncShader = (mode: Mode) => {
     currentShader = mode;
-    expShader.value = mode;
     litShader.value = mode;
     litCite.textContent = SHADER_CITES[mode];
+    vpShadingLabel.textContent = `${mode} ▾`;
+    splitLeftLbl.textContent = mode;
+    vpShaderItems.forEach((b) => b.classList.toggle('is-active', b.dataset.vpShader === mode));
     sceneManager.setMode(mode);
+    updatePropsCrumb();
     renderHud();
   };
 
@@ -606,23 +820,39 @@ export function mountSioWorkstation(
           : `Bóng dừng (${shadowCaster.name.split(' ·')[0]} tắt)`
         : 'Bóng: Chưa chỉ định';
 
+    const projTag = sceneManager.getCameraProjection() === 'orthographic' ? ' · Ortho 1:1' : '';
+    const lockTag = sceneManager.isCameraLocked() ? ' · 🔒 Khóa góc' : '';
     hudPill.innerHTML = `
-      <span class="sio-hud-dot"></span>
-      <span>Workspace: <strong>${WORKSPACE_LABELS[workspace]}</strong></span>
-      <span class="sio-hud-sep">|</span>
-      <span>Shader: <strong>${shaderName}</strong></span>
-      ${
-        workspace === 'endoscopy'
-          ? ''
-          : `<span class="sio-hud-sep">|</span><span>Đèn: <strong>${enabledSpots}/${lastSpots.lights.length}</strong> · ${shadowHudText}</span>`
-      }
-      <span class="sio-hud-sep">|</span>
-      <span>${clipText}</span>
-      <span class="sio-hud-sep">|</span>
-      <span class="sio-hud-acc">${phaseText}</span>
+      <div class="sio-hud-line-1">
+        <span class="sio-hud-dot"></span>
+        <strong>${WORKSPACE_LABELS[workspace]}</strong>
+        <span class="sio-hud-sep">·</span>
+        <span>${shaderName}${projTag}${lockTag}</span>
+        ${
+          workspace === 'endoscopy'
+            ? ''
+            : `<span class="sio-hud-sep">·</span><span>Đèn ${enabledSpots}/${lastSpots.lights.length} (${shadowHudText})</span>`
+        }
+      </div>
+      <div class="sio-hud-line-2">
+        <span>${clipText}</span>
+        <span class="sio-hud-sep">·</span>
+        <span class="sio-hud-acc">${phaseText}</span>
+      </div>
     `;
 
     fpsPill.textContent = `${lastStats.fps || '—'} FPS · ${lastStats.frameMs.toFixed(1)} ms ${techHudOpen ? '▴' : '▾'}`;
+    const triK = lastStats.triangles >= 1000 ? `${Math.round(lastStats.triangles / 1000)}k` : String(lastStats.triangles);
+    statusStatsBtn.textContent = `${lastStats.fps || '—'} FPS | ${lastStats.frameMs.toFixed(1)} ms | ${triK} Tris | ${lastStats.drawCalls} Draws`;
+    statusStatsBtn.classList.toggle('is-active', techHudOpen);
+    statusKeys.textContent =
+      workspace === 'endoscopy'
+        ? '[Kéo] Nhìn · [W/S] Tiến/Lùi · [A/D] Trái/Phải · [Q/E] Ngẩng/Cúi · [1–3] Thoát'
+        : workspace === 'lighting' || lastSpots.toolMode !== 'select'
+          ? '[G] Đặt đèn · [R] Xoay đèn · [Shift+Kéo] Giữ hướng · [Del] Xóa · [Z] Shader'
+          : workspace === 'section'
+            ? '[LMB] Xoay · [F] Khung · [Z] Shader · [T/N] Ẩn bảng · [Space] Phát/Dừng'
+            : '[LMB] Xoay · [F] Khung · [H/Alt+H] Ẩn/Hiện · [/] Cô lập · [Z] Shader · [Space] Phát';
     techHudBtn.setAttribute('aria-expanded', String(techHudOpen));
     techHudBtn.classList.toggle('is-accent', techHudOpen);
     techDrawer.hidden = !techHudOpen;
@@ -660,8 +890,7 @@ export function mountSioWorkstation(
       : null;
     spotEmpty.hidden = sel !== null;
     spotEditor.hidden = sel === null;
-    conesChk.checked = lastSpots.conesVisible;
-    spToolBtns.forEach((b) => b.classList.toggle('is-accent', b.dataset.spTool === lastSpots.toolMode));
+    syncOverlaysUi();
     if (!sel) return;
 
     if (document.activeElement !== spName) {
@@ -692,243 +921,127 @@ export function mountSioWorkstation(
     }
 
     spX.value = String(sel.position[0]);
-    spXVal.textContent = `${sel.position[0] >= 0 ? '+' : ''}${sel.position[0].toFixed(3)} m`;
     spY.value = String(sel.position[1]);
-    spYVal.textContent = `${sel.position[1] >= 0 ? '+' : ''}${sel.position[1].toFixed(3)} m`;
     spZ.value = String(sel.position[2]);
-    spZVal.textContent = `${sel.position[2] >= 0 ? '+' : ''}${sel.position[2].toFixed(3)} m`;
     spAz.value = String(Math.round(sel.azimuthDeg));
-    spAzVal.textContent = `${Math.round(sel.azimuthDeg)}°`;
     spEl.value = String(Math.round(sel.elevationDeg));
-    spElVal.textContent = `${Math.round(sel.elevationDeg)}°`;
     spInt.value = String(sel.intensity);
-    spIntVal.textContent = `${Math.round(sel.intensity * 100)}%`;
     spCone.value = String(sel.coneDeg);
-    spConeVal.textContent = `${sel.coneDeg}°`;
     spPen.value = String(sel.penumbra);
-    spPenVal.textContent = `${Math.round(sel.penumbra * 100)}%`;
+    spColor.value = sel.color;
+    updatePropsCrumb();
+    scrubBars.syncAll();
   };
+
+  const outliner = createOutlinerView(outlinerPane, sceneManager, {
+    onSelectAnatomyNode: (nodeKey) => {
+      sceneManager.selectSioNode(nodeKey);
+      if (workspace !== 'explore') void setWorkspace('explore');
+      else renderOutliner();
+    },
+    onToggleAnatomyNode: (nodeKey) => {
+      const cur = sceneManager.getSioNodes().find((x) => x.nodeKey === nodeKey);
+      if (!cur) return;
+      sceneManager.setSioNodeVisible(nodeKey, !cur.visible);
+      renderOutliner();
+    },
+    onToggleVesselsGroup: (visible) => {
+      sceneManager.setSioVesselsVisible(visible);
+      renderOutliner();
+    },
+    onSelectSpot: (id) => {
+      sceneManager.selectMultiSpot(id);
+      if (workspace !== 'lighting') void setWorkspace('lighting');
+    },
+    onToggleSpot: (id) => {
+      const cur = lastSpots.lights.find((x) => x.id === id);
+      if (cur) sceneManager.setMultiSpotEnabled(id, !cur.enabled);
+    },
+    onToggleSpotShadow: (id) => {
+      sceneManager.setMultiSpotShadowCaster(lastSpots.shadowCasterId === id ? null : id);
+    },
+    onAddSpot: () => {
+      sceneManager.addMultiSpot();
+      if (workspace !== 'lighting') void setWorkspace('lighting');
+    },
+    onApplyTwoLightPreset: () => {
+      sceneManager.applyTwoLightDemoPreset();
+      if (workspace !== 'lighting') void setWorkspace('lighting');
+    },
+    onToggleLabFloor: () => {
+      sceneManager.setLabFloorVisible(!sceneManager.isLabFloorVisible());
+      syncOverlaysUi();
+      renderOutliner();
+    },
+    onFocusLabCamera: () => {
+      if (workspace === 'endoscopy') {
+        void setWorkspace(lastNonEndoWorkspace).then(() => sceneManager.resetHeartCamera());
+      } else {
+        sceneManager.resetHeartCamera();
+      }
+    },
+    onActivateWorkspace: (ws) => {
+      void setWorkspace(ws);
+    },
+    onToggleStencil: () => {
+      stencilOn = !stencilOn;
+      sceneManager.setStencilEnabled(stencilOn);
+      syncOverlaysUi();
+      renderOutliner();
+    },
+    onToggleLandmarkPin: () => {
+      sceneManager.setEndoscopyLandmarkPinVisible(!(lastEndo?.landmarkPinVisible ?? true));
+      syncOverlaysUi();
+      renderOutliner();
+    },
+  });
 
   const renderOutliner = () => {
     if (!active) return;
-    if (workspace === 'endoscopy') {
-      outlinerTitle.textContent = 'Cây cảnh · Nội soi Nhĩ phải';
-      outlinerBadge.textContent = 'GĐ 1 Tĩnh';
-      const lmTxt = lastEndo?.landmarkVisibleFromCamera
-        ? `${lastEndo.landmarkDistanceMm.toFixed(1)} mm`
-        : `Che ${lastEndo?.occluderHitDistanceMm?.toFixed(1) ?? '—'} mm`;
-      outlinerBody.innerHTML = `
-        <div class="sio-tree-row is-selected"><span>● Camera nội soi (FOV 68°)</span><span class="sio-tag">≥4.0 mm</span></div>
-        <div class="sio-tree-row is-indent is-selected"><span>● Đèn rọi nội soi (Spot)</span><span class="sio-tag">★ Bóng</span></div>
-        <div class="sio-tree-row"><span>● Mốc thành trước-trong (Lát 1420)</span><span class="sio-tag-muted">${lmTxt}</span></div>
-        <div class="sio-tree-row"><span>● Tổng quan đồng bộ (PiP)</span><span class="sio-tag-muted">1:1</span></div>
-        <div class="sio-tree-row"><span>● Buồng Nhĩ phải · SIO 11012</span><span class="sio-tag-muted">Tĩnh 0%</span></div>
-      `;
-      return;
-    }
-
-    const nodes = sceneManager.getSioNodes();
-    const visCount = nodes.filter((n) => n.visible).length;
-    outlinerTitle.textContent =
-      workspace === 'lighting'
-        ? 'Cây cảnh · Đèn & Cấu trúc'
-        : workspace === 'section'
-          ? 'Cây cảnh · Mặt cắt & Ảnh nguồn'
-          : 'Cây cảnh · Cụm Tim SIO';
-    outlinerBadge.textContent = `${visCount}/${nodes.length} nút`;
-
-    const canAddSpot = lastSpots.lights.length < lastSpots.maxLights;
-    const lightRows = `
-      <div class="sio-tree-sec-row">
-        <div class="sio-tree-sec">Đèn rọi tương tác (${lastSpots.lights.length}/${lastSpots.maxLights})</div>
-        <div class="sio-mini-actions">
-          <button type="button" class="sio-mini-btn" id="outliner-preset-2" title="Tải ca đối chiếu 2 đèn từ 2 hướng">Ca 2 đèn</button>
-          <button type="button" class="sio-mini-btn is-accent" id="outliner-add-spot" ${canAddSpot ? '' : 'disabled'} title="Thêm đèn rọi mới (tối đa 4)">+ Thêm</button>
-        </div>
-      </div>
-      ${
-        lastSpots.lights.length === 0
-          ? `<div class="sio-tree-row"><span class="sio-tree-label">Chưa có đèn rọi (chỉ còn Ambient)</span></div>`
-          : lastSpots.lights
-              .map((l) => {
-                const isSel = l.id === lastSpots.selectedId;
-                const isSh = l.id === lastSpots.shadowCasterId;
-                const roleBadge = isSh
-                  ? l.enabled && shadowOn
-                    ? '<span class="sio-tag">★ Đổ bóng</span>'
-                    : '<span class="sio-tag-warn">★ Tắt bóng</span>'
-                  : l.enabled
-                    ? '<span class="sio-tag-muted">Góp sáng</span>'
-                    : '<span class="sio-tag-muted">Tắt</span>';
-                return `
-                  <div class="sio-tree-row ${isSel ? 'is-selected' : ''}" data-spot-row="${l.id}">
-                    <button type="button" class="sio-tree-pick" data-pick-spot="${l.id}" title="Chọn ${l.name}">
-                      <span>${l.enabled ? '●' : '○'} ${l.name}</span>
-                    </button>
-                    <span class="sio-tree-actions">
-                      ${roleBadge}
-                      <button type="button" class="sio-star-btn ${isSh ? 'is-on' : ''}" data-shadow-spot="${l.id}" title="${isSh ? 'Bỏ chỉ định đèn đổ bóng' : 'Chỉ định làm đèn đổ bóng duy nhất'}" aria-label="Chỉ định đổ bóng cho ${l.name}">★</button>
-                      <button type="button" class="sio-eye-btn ${l.enabled ? '' : 'is-off'}" data-eye-spot="${l.id}" aria-label="Bật/tắt ${l.name}">${l.enabled ? 'ON' : 'OFF'}</button>
-                    </span>
-                  </div>`;
-              })
-              .join('')
-      }
-    `;
-
-    const sectionRows = `
-      <div class="sio-tree-sec">Mặt cắt &amp; Lát ảnh nguồn</div>
-      <div class="sio-tree-row ${workspace === 'section' && clipAxis !== 'off' ? 'is-selected' : ''}">
-        <span class="sio-tree-label">● Mặt cắt giải phẫu</span>
-        <span class="sio-tag-muted">${clipAxis === 'off' ? 'Tắt' : `${clipAxis} ${clipOffset.toFixed(3)}m`}</span>
-      </div>
-      <div class="sio-tree-row">
-        <span class="sio-tree-label">○ Lát ảnh nguồn (1 mm)</span>
-        <span class="${sliceMode !== 'off' ? 'sio-tag' : 'sio-tag-muted'}">${sliceMode === 'off' ? 'Tắt' : sliceMode.toUpperCase()}</span>
-      </div>
-    `;
-
-    const nodeRows = `
-      <div class="sio-tree-sec">Cụm Tim SIO (${nodes.length} cấu trúc)</div>
-      ${nodes
-        .map(
-          (n) => `
-        <div class="sio-tree-row ${n.selected ? 'is-selected' : ''}" data-select-node="${n.nodeKey}">
-          <button type="button" class="sio-tree-pick" data-pick-node="${n.nodeKey}" title="Chọn ${n.nameVi}">
-            <span>${n.visible ? '●' : '○'} ${n.nameVi.split(' (')[0]}</span>
-          </button>
-          <span class="sio-tree-actions">
-            <span class="sio-tag-muted">${n.sioLabelText.split('/')[0]}</span>
-            <button type="button" class="sio-eye-btn ${n.visible ? '' : 'is-off'}" data-eye-node="${n.nodeKey}" aria-label="Ẩn/hiện ${n.nameVi}">${n.visible ? 'ON' : 'OFF'}</button>
-          </span>
-        </div>`,
-        )
-        .join('')}
-    `;
-
-    outlinerBody.innerHTML =
-      workspace === 'lighting'
-        ? lightRows + sectionRows + nodeRows
-        : workspace === 'section'
-          ? sectionRows + nodeRows + lightRows
-          : nodeRows + lightRows;
-
-    outlinerBody.querySelectorAll<HTMLButtonElement>('[data-pick-node]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        sceneManager.selectSioNode(btn.dataset.pickNode!);
-        renderOutliner();
-      });
-    });
-    outlinerBody.querySelectorAll<HTMLButtonElement>('[data-eye-node]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const key = btn.dataset.eyeNode!;
-        const cur = sceneManager.getSioNodes().find((x) => x.nodeKey === key);
-        if (!cur) return;
-        sceneManager.setSioNodeVisible(key, !cur.visible);
-        if (key === 'pericardium') {
-          periVisible = !cur.visible;
-          periChk.checked = periVisible;
-        }
-        renderOutliner();
-        syncToolboxStates();
-      });
-    });
-    outlinerBody.querySelector<HTMLButtonElement>('#outliner-add-spot')?.addEventListener('click', () => {
-      sceneManager.addMultiSpot();
-    });
-    outlinerBody.querySelector<HTMLButtonElement>('#outliner-preset-2')?.addEventListener('click', () => {
-      sceneManager.applyTwoLightDemoPreset();
-    });
-    outlinerBody.querySelectorAll<HTMLButtonElement>('[data-pick-spot]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        sceneManager.selectMultiSpot(btn.dataset.pickSpot!);
-      });
-    });
-    outlinerBody.querySelectorAll<HTMLButtonElement>('[data-shadow-spot]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.shadowSpot!;
-        // Strictly manual: clicking current shadow caster clears it (null), clicking another assigns it.
-        sceneManager.setMultiSpotShadowCaster(lastSpots.shadowCasterId === id ? null : id);
-      });
-    });
-    outlinerBody.querySelectorAll<HTMLButtonElement>('[data-eye-spot]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.eyeSpot!;
-        const cur = lastSpots.lights.find((x) => x.id === id);
-        if (!cur) return;
-        sceneManager.setMultiSpotEnabled(id, !cur.enabled);
-      });
+    outliner.render({
+      workspace,
+      nodes: sceneManager.getSioNodes(),
+      spots: lastSpots,
+      shadowOn,
+      labFloorVisible: sceneManager.isLabFloorVisible(),
+      clipAxis,
+      clipOffset,
+      stencilOn,
+      sliceMode,
+      endoscopy: lastEndo,
+      cardiac: lastCardiac,
     });
   };
 
   const renderTimeline = () => {
     if (!active) return;
     const isRef = sceneManager.getSioMeshVariant() === 'reference';
-    const isEndo = workspace === 'endoscopy';
-    const hasSlice = sliceMode !== 'off';
-    const locked = isEndo || hasSlice || isRef;
-
-    tlActive.hidden = locked;
-    tlLocked.hidden = !locked;
-    if (locked) {
-      if (isEndo) {
-        tlLockText.textContent = '🔒 Nội soi GĐ 1 giữ trạng thái hình học tĩnh đã xác minh (0% · ED · chống xuyên thành ≥ 4.0 mm)';
-        tlUnlockBtn.textContent = 'Thoát Nội soi → Lab';
-      } else if (hasSlice) {
-        tlLockText.textContent = `🔒 Đang giữ mốc tĩnh tham chiếu (0% · ED) để đối chiếu lát ${sliceMode.toUpperCase()} 1:1`;
-        tlUnlockBtn.textContent = 'Tắt lát nguồn → 3D Động';
-      } else {
-        tlLockText.textContent = '🔒 Lưới Tham chiếu gốc (Reference · 1.81M tris) giữ trạng thái tĩnh nguyên vẹn';
-        tlUnlockBtn.textContent = 'Chuyển Display → 3D Động';
-      }
-      return;
-    }
-
-    tlPlay.disabled = !lastCardiac.loaded;
-    tlPhase.disabled = !lastCardiac.loaded;
-    tlEs.disabled = !lastCardiac.loaded;
-    tlPlay.setAttribute('aria-pressed', String(lastCardiac.playing));
-    tlPlay.classList.toggle('is-accent', lastCardiac.playing);
-    tlPlay.textContent = lastCardiac.playing ? '⏸ Tạm dừng' : '▶ Phát';
-    tlPhase.value = String(Math.min(0.99, Math.round(lastCardiac.phase * 100) / 100));
-    tlEd.classList.toggle('is-accent', !lastCardiac.activeDeformation);
-    tlEs.classList.toggle('is-accent', Math.abs(lastCardiac.phasePct - 40) < 2);
-    tlReadout.innerHTML = lastCardiac.activeDeformation
-      ? `<strong>${Math.round(lastCardiac.phasePct)}%</strong> · ${lastCardiac.phaseLabelVi} (CONRAD ${lastCardiac.conradPhaseIndex.toFixed(1)}/10)`
-      : `<strong>0% ED</strong> · Tĩnh tham chiếu (CONRAD 0.0/10 · Minh họa)`;
+    const lockedReason =
+      workspace === 'endoscopy'
+        ? 'endoscopy'
+        : sliceMode !== 'off'
+          ? 'slice'
+          : isRef
+            ? 'reference'
+            : 'none';
+    timelineBar.render({
+      cardiac: lastCardiac,
+      lockedReason,
+      sliceModeLabel: sliceMode !== 'off' ? sliceMode.toUpperCase() : undefined,
+    });
   };
 
   const syncToolboxStates = () => {
+    if (workspace === 'endoscopy') return;
     const setActiveTool = (name: string, on: boolean) => {
       toolbox.querySelector<HTMLButtonElement>(`[data-tool="${name}"]`)?.classList.toggle('is-active', on);
     };
-    if (workspace === 'explore') {
-      setActiveTool('isolate', sceneManager.isSioIsolated());
-      setActiveTool('peri', periVisible);
-      setActiveTool('vessels', vesselsVisible);
-    } else if (workspace === 'lighting') {
-      const addBtn = toolbox.querySelector<HTMLButtonElement>('[data-tool="spot-add"]');
-      if (addBtn) addBtn.disabled = lastSpots.lights.length >= lastSpots.maxLights;
-      setActiveTool('spot-select', lastSpots.toolMode === 'select');
-      setActiveTool('spot-move', lastSpots.toolMode === 'move');
-      setActiveTool('spot-rotate', lastSpots.toolMode === 'rotate');
-      setActiveTool('spot-cones', lastSpots.conesVisible);
-      setActiveTool('shadow', shadowOn && lastSpots.activeShadowIndex >= 0);
-    } else if (workspace === 'section') {
-      setActiveTool('clip-off', clipAxis === 'off');
-      setActiveTool('clip-X', clipAxis === 'X');
-      setActiveTool('clip-Y', clipAxis === 'Y');
-      setActiveTool('clip-Z', clipAxis === 'Z');
-      setActiveTool('stencil', stencilOn && sliceMode === 'off');
-      setActiveTool('slice-ct', sliceMode === 'ct');
-      setActiveTool('slice-rgb', sliceMode === 'rgb');
-    } else if (workspace === 'endoscopy') {
-      const poseIsB = Boolean(lastEndo?.landmarkVisibleFromCamera);
-      setActiveTool('endo-a', !poseIsB);
-      setActiveTool('endo-b', poseIsB);
-      setActiveTool('endo-pin', Boolean(lastEndo?.landmarkPinVisible ?? true));
-      setActiveTool('endo-graze', (lastEndo?.torch.parallaxMm ?? 0) > 2.0);
-    }
+    setActiveTool('spot-select', !measureActive && lastSpots.toolMode === 'select');
+    setActiveTool('spot-move', !measureActive && lastSpots.toolMode === 'move');
+    setActiveTool('spot-rotate', !measureActive && lastSpots.toolMode === 'rotate');
+    setActiveTool('measure', measureActive);
+    const clrBtn = toolbox.querySelector<HTMLButtonElement>('[data-tool="measure-clear"]');
+    if (clrBtn) clrBtn.hidden = sceneManager.getMeasurementCount() === 0;
   };
 
   const applyClipState = (axis: 'off' | 'X' | 'Y' | 'Z', offsetVal?: number, focusCamera = false) => {
@@ -937,17 +1050,16 @@ export function mountSioWorkstation(
     clipAxisBtns.forEach((b) => b.classList.toggle('is-accent', b.dataset.clipAxis === axis));
     clipOffInput.disabled = axis === 'off';
     if (axis === 'off') {
-      clipOffVal.textContent = 'Tắt';
       sceneManager.setClip('off', clipOffset);
     } else {
       clipOffInput.value = String(clipOffset);
-      clipOffVal.textContent = `${clipOffset >= 0 ? '+' : ''}${clipOffset.toFixed(3)} m`;
       if (focusCamera) {
         sceneManager.viewHeartSection(axis);
       } else {
         sceneManager.setClip(axis, clipOffset);
       }
     }
+    scrubBars.syncAll();
     syncToolboxStates();
     renderOutliner();
     renderHud();
@@ -973,71 +1085,43 @@ export function mountSioWorkstation(
     renderHud();
   };
 
+  const activateSpotTool = (mode: MultiSpotToolMode) => {
+    if (workspace === 'endoscopy') return;
+    measureActive = false;
+    sceneManager.setMeasureMode(false);
+    if (mode !== 'select') {
+      sceneManager.setMultiSpotOverlaysActive(true);
+    } else {
+      sceneManager.setMultiSpotOverlaysActive(active && workspace === 'lighting');
+    }
+    sceneManager.setMultiSpotToolMode(mode);
+    syncToolboxStates();
+  };
+
+  const setMeasureToolActive = (on: boolean) => {
+    if (workspace === 'endoscopy') return;
+    measureActive = on;
+    if (on) {
+      sceneManager.setMultiSpotToolMode('select');
+      sceneManager.setMultiSpotOverlaysActive(false);
+    }
+    sceneManager.setMeasureMode(on);
+    syncToolboxStates();
+  };
+
   const bindToolbox = () => {
-    toolbox.innerHTML = TOOLBOX_HTML[workspace];
+    toolbox.innerHTML = workspace === 'endoscopy' ? TOOLBOX_ENDO_HTML : TOOLBOX_LAB_HTML;
     syncToolboxStates();
     toolbox.querySelectorAll<HTMLButtonElement>('.sio-tool').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         const t = btn.dataset.tool!;
-        if (t === 'isolate') {
-          toggleIsolate();
-        } else if (t === 'frame') {
-          sceneManager.resetHeartCamera();
-        } else if (t === 'peri') {
-          periVisible = !periVisible;
-          periChk.checked = periVisible;
-          sceneManager.setSioPericardiumVisible(periVisible);
-          renderOutliner();
+        if (t === 'spot-select') activateSpotTool('select');
+        else if (t === 'spot-move') activateSpotTool('move');
+        else if (t === 'spot-rotate') activateSpotTool('rotate');
+        else if (t === 'measure') setMeasureToolActive(!measureActive);
+        else if (t === 'measure-clear') {
+          sceneManager.clearMeasurements();
           syncToolboxStates();
-        } else if (t === 'vessels') {
-          vesselsVisible = !vesselsVisible;
-          vesselsChk.checked = vesselsVisible;
-          sceneManager.setSioVesselsVisible(vesselsVisible);
-          renderOutliner();
-          syncToolboxStates();
-        } else if (t === 'spot-add') {
-          sceneManager.addMultiSpot();
-        } else if (t === 'spot-select') {
-          sceneManager.setMultiSpotToolMode('select');
-        } else if (t === 'spot-move') {
-          sceneManager.setMultiSpotToolMode('move');
-        } else if (t === 'spot-rotate') {
-          sceneManager.setMultiSpotToolMode('rotate');
-        } else if (t === 'spot-cones') {
-          sceneManager.setMultiSpotConesVisible(!lastSpots.conesVisible);
-        } else if (t === 'shadow') {
-          shadowOn = !shadowOn;
-          shadowChk.checked = shadowOn;
-          sceneManager.setShadowEnabled(shadowOn);
-          renderOutliner();
-          renderSpotInspector();
-          syncToolboxStates();
-          renderHud();
-        } else if (t.startsWith('clip-')) {
-          const ax = t.slice(5) as 'off' | 'X' | 'Y' | 'Z';
-          applyClipState(ax, ax === 'off' ? clipOffset : SIO_HEART_SECTIONS[ax].offset, ax !== 'off');
-        } else if (t === 'stencil') {
-          stencilOn = !stencilOn;
-          stencilChk.checked = stencilOn;
-          sceneManager.setStencilEnabled(stencilOn);
-          syncToolboxStates();
-        } else if (t === 'slice-ct') {
-          await applySliceMode(sliceMode === 'ct' ? 'off' : 'ct');
-        } else if (t === 'slice-rgb') {
-          await applySliceMode(sliceMode === 'rgb' ? 'off' : 'rgb');
-        } else if (t === 'endo-a') {
-          sceneManager.setEndoscopyPosePreset('poseA');
-        } else if (t === 'endo-b') {
-          sceneManager.setEndoscopyPosePreset('poseB');
-        } else if (t === 'endo-fwd') {
-          sceneManager.moveEndoscope(0.0025);
-        } else if (t === 'endo-back') {
-          sceneManager.moveEndoscope(-0.0025);
-        } else if (t === 'endo-graze') {
-          const isGraze = (lastEndo?.torch.parallaxMm ?? 0) > 2.0;
-          sceneManager.applyEndoscopyTorchPreset(isGraze ? 'coaxialNarrow' : 'grazingOffset');
-        } else if (t === 'endo-pin') {
-          sceneManager.setEndoscopyLandmarkPinVisible(!(lastEndo?.landmarkPinVisible ?? true));
         }
       });
     });
@@ -1082,27 +1166,33 @@ export function mountSioWorkstation(
     ) {
       document.activeElement.blur();
     }
-    propViews.forEach((v) => {
-      v.hidden = v.dataset.propWs !== next;
-    });
-    propsBadge.textContent = WORKSPACE_LABELS[next];
-    propsTitle.textContent =
-      next === 'explore'
-        ? 'Thuộc tính · Khảo sát'
-        : next === 'lighting'
-          ? 'Thuộc tính · Chiếu sáng'
-          : next === 'section'
-            ? 'Thuộc tính · Mặt cắt'
-            : 'Thuộc tính · Nội soi';
+    setPropsTab(WORKSPACE_DEFAULT_PROP_TAB[next]);
 
     cardHost.hidden = next === 'endoscopy';
-    axisTriad.hidden = !active || next === 'endoscopy';
+    axisGizmo.setVisible(active && next !== 'endoscopy');
+    vpModeLabel.textContent =
+      next === 'explore'
+        ? 'Khảo sát 3D'
+        : next === 'lighting'
+          ? 'Studio Đèn rọi'
+          : next === 'section'
+            ? 'Mặt cắt Giải phẫu'
+            : 'Nội soi Nhĩ phải';
+    vpShadingBtn.disabled = next === 'endoscopy';
+    vpSplitBtn.disabled = next === 'endoscopy';
+    if (next === 'endoscopy' && measureActive) {
+      measureActive = false;
+      sceneManager.setMeasureMode(false);
+    }
+    syncSplitCompare();
+    closeViewportPopovers();
     sceneManager.setMultiSpotOverlaysActive(active && next === 'lighting');
     if (prev !== next || toolbox.childElementCount === 0) {
       bindToolbox();
     } else {
       syncToolboxStates();
     }
+    syncOverlaysUi();
     renderOutliner();
     renderSpotInspector();
     renderTimeline();
@@ -1138,51 +1228,131 @@ export function mountSioWorkstation(
     techHudOpen = !techHudOpen;
     renderHud();
   });
+  statusStatsBtn.addEventListener('click', () => {
+    techHudOpen = !techHudOpen;
+    renderHud();
+  });
   dockToggle.addEventListener('click', () => {
     dockCollapsed = !dockCollapsed;
     shell.classList.toggle('is-dock-collapsed', dockCollapsed);
     dockToggle.setAttribute('aria-expanded', String(!dockCollapsed));
     dockToggle.classList.toggle('is-accent', !dockCollapsed);
   });
-  pngBtn.addEventListener('click', async () => {
+  const triggerPngExport = async () => {
     const blob = await sceneManager.capturePng();
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement('a'), { href: url, download: `sio-heart-${workspace}-${Date.now()}.png` });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  pngBtn.addEventListener('click', () => void triggerPngExport());
+
+  // Wire Viewport Header events
+  vpToggleT.addEventListener('click', () => {
+    tPanelVisible = !tPanelVisible;
+    syncTPanelVisibility();
+  });
+  vpOverlaysBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const next = !overlaysPopOpen;
+    closeViewportPopovers();
+    overlaysPopOpen = next;
+    vpOverlaysPop.hidden = !next;
+    vpOverlaysBtn.setAttribute('aria-expanded', String(next));
+    syncOverlaysUi();
+  });
+  vpShadingBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (workspace === 'endoscopy') return;
+    const next = !shadingPopOpen;
+    closeViewportPopovers();
+    shadingPopOpen = next;
+    vpShadingPop.hidden = !next;
+    vpShadingBtn.setAttribute('aria-expanded', String(next));
+  });
+  vpShaderItems.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncShader(btn.dataset.vpShader as Mode);
+      closeViewportPopovers();
+    });
+  });
+  ovCones.addEventListener('change', () => sceneManager.setMultiSpotConesVisible(ovCones.checked));
+  ovFloor.addEventListener('change', () => {
+    sceneManager.setLabFloorVisible(ovFloor.checked);
+    renderOutliner();
+  });
+  ovStencil.addEventListener('change', () => {
+    stencilOn = ovStencil.checked;
+    sceneManager.setStencilEnabled(stencilOn);
+    renderOutliner();
+  });
+  ovPin.addEventListener('change', () => {
+    sceneManager.setEndoscopyLandmarkPinVisible(ovPin.checked);
+    renderOutliner();
+  });
+  ovWireframe.addEventListener('change', () => {
+    sceneManager.setWireframeOverlay(ovWireframe.checked);
+  });
+
+  const syncSplitCompare = () => {
+    const show = splitEnabled && workspace !== 'endoscopy';
+    splitCurtain.hidden = !show;
+    vpSplitBtn.classList.toggle('is-active', show);
+    vpSplitBtn.setAttribute('aria-pressed', String(show));
+    splitCurtain.style.setProperty('--split-pct', `${(splitRatio * 100).toFixed(2)}%`);
+    splitLeftLbl.textContent = currentShader;
+    sceneManager.setSplitCompare(show, splitRightMode, splitRatio);
+  };
+  vpSplitBtn.addEventListener('click', () => {
+    if (workspace === 'endoscopy') return;
+    splitEnabled = !splitEnabled;
+    syncSplitCompare();
+  });
+  splitRightSel.addEventListener('change', () => {
+    splitRightMode = splitRightSel.value as Mode;
+    syncSplitCompare();
+  });
+  splitBar.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    splitBar.setPointerCapture(ev.pointerId);
+    const onMove = (me: PointerEvent) => {
+      const rect = viewport.getBoundingClientRect();
+      splitRatio = Math.max(0.1, Math.min(0.9, (me.clientX - rect.left) / Math.max(1, rect.width)));
+      syncSplitCompare();
+    };
+    const onUp = (ue: PointerEvent) => {
+      splitBar.releasePointerCapture(ue.pointerId);
+      splitBar.removeEventListener('pointermove', onMove);
+      splitBar.removeEventListener('pointerup', onUp);
+      splitBar.removeEventListener('pointercancel', onUp);
+    };
+    splitBar.addEventListener('pointermove', onMove);
+    splitBar.addEventListener('pointerup', onUp);
+    splitBar.addEventListener('pointercancel', onUp);
+  });
+  window.addEventListener('pointerdown', (ev) => {
+    if (!overlaysPopOpen && !shadingPopOpen) return;
+    if (!vpHeader.contains(ev.target as Node)) closeViewportPopovers();
   });
 
   // Wire Explore controls
-  btnIsolate.addEventListener('click', toggleIsolate);
-  btnShowAll.addEventListener('click', () => {
+  const showAllAnatomy = () => {
     sceneManager.isolateSioNode(null);
-    periVisible = true;
-    vesselsVisible = true;
-    periChk.checked = true;
-    vesselsChk.checked = true;
     sceneManager.setSioPericardiumVisible(true);
     sceneManager.setSioVesselsVisible(true);
+    sceneManager.getSioNodes().forEach((n) => {
+      if (!n.visible) sceneManager.setSioNodeVisible(n.nodeKey, true);
+    });
     btnIsolate.classList.remove('is-accent');
     renderOutliner();
-    syncToolboxStates();
-  });
-  periChk.addEventListener('change', () => {
-    periVisible = periChk.checked;
-    sceneManager.setSioPericardiumVisible(periVisible);
-    renderOutliner();
-    syncToolboxStates();
-  });
-  vesselsChk.addEventListener('change', () => {
-    vesselsVisible = vesselsChk.checked;
-    sceneManager.setSioVesselsVisible(vesselsVisible);
-    renderOutliner();
-    syncToolboxStates();
-  });
+  };
+  btnIsolate.addEventListener('click', toggleIsolate);
+  btnShowAll.addEventListener('click', showAllAnatomy);
   rightDock.querySelector<HTMLButtonElement>('#ws-cam-front')!.addEventListener('click', () => sceneManager.resetHeartCamera());
   rightDock.querySelector<HTMLButtonElement>('#ws-cam-4ch')!.addEventListener('click', () => {
     applyClipState('Y', SIO_HEART_SECTIONS.Y.offset, true);
   });
-  expShader.addEventListener('change', () => syncShader(expShader.value as Mode));
 
   // Wire Multi-Spotlight & Lighting controls
   litShader.addEventListener('change', () => syncShader(litShader.value as Mode));
@@ -1201,11 +1371,6 @@ export function mountSioWorkstation(
     if (!lastSpots.selectedId) return;
     const nextId = lastSpots.shadowCasterId === lastSpots.selectedId ? null : lastSpots.selectedId;
     sceneManager.setMultiSpotShadowCaster(nextId);
-  });
-  spToolBtns.forEach((b) => {
-    b.addEventListener('click', () => {
-      sceneManager.setMultiSpotToolMode(b.dataset.spTool as MultiSpotToolMode);
-    });
   });
   const syncSpotPosFromSliders = () => {
     if (!lastSpots.selectedId) return;
@@ -1232,12 +1397,23 @@ export function mountSioWorkstation(
   spPen.addEventListener('input', () => {
     if (lastSpots.selectedId) sceneManager.setMultiSpotParams(lastSpots.selectedId, { penumbra: spPen.valueAsNumber });
   });
+  spColor.addEventListener('input', () => {
+    if (lastSpots.selectedId) sceneManager.setMultiSpotParams(lastSpots.selectedId, { color: spColor.value });
+  });
+  kelvinBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const hex = btn.dataset.kelvin!;
+      spColor.value = hex;
+      if (lastSpots.selectedId) sceneManager.setMultiSpotParams(lastSpots.selectedId, { color: hex });
+    });
+  });
   again.addEventListener('input', () => {
     ambGain = again.valueAsNumber;
-    againVal.textContent = `${Math.round(ambGain * 100)}%`;
     sceneManager.setLightGains({ ambient: ambGain });
   });
+  shadowChk.addEventListener('click', (ev) => ev.stopPropagation());
   shadowChk.addEventListener('change', () => {
+    pushUndoSnapshot();
     shadowOn = shadowChk.checked;
     sceneManager.setShadowEnabled(shadowOn);
     renderOutliner();
@@ -1245,8 +1421,52 @@ export function mountSioWorkstation(
     syncToolboxStates();
     renderHud();
   });
-  conesChk.addEventListener('change', () => {
-    sceneManager.setMultiSpotConesVisible(conesChk.checked);
+  shResBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const size = Number(btn.dataset.shRes) as 1024 | 2048;
+      shResBtns.forEach((b) => b.classList.toggle('is-accent', b === btn));
+      sceneManager.setShadowParams({ mapSize: size });
+    });
+  });
+  shBiasInput.addEventListener('input', () => sceneManager.setShadowParams({ bias: shBiasInput.valueAsNumber }));
+  shNBiasInput.addEventListener('input', () => sceneManager.setShadowParams({ normalBias: shNBiasInput.valueAsNumber }));
+  debugPassSel.addEventListener('change', () => {
+    sceneManager.setDebugPass(Number(debugPassSel.value) as 0 | 1 | 2 | 3 | 4);
+  });
+  let currentTmMode: 'aces' | 'linear' = 'aces';
+  tmModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentTmMode = btn.dataset.tmMode as 'aces' | 'linear';
+      tmModeBtns.forEach((b) => b.classList.toggle('is-accent', b === btn));
+      sceneManager.setToneMapping(currentTmMode, exposureInput.valueAsNumber);
+    });
+  });
+  exposureInput.addEventListener('input', () => {
+    sceneManager.setToneMapping(currentTmMode, exposureInput.valueAsNumber);
+  });
+  presetSaveBtn.addEventListener('click', () => {
+    const json = JSON.stringify(sceneManager.exportScenePreset(), null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: `sio-heart-preset-${Date.now()}.json` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  presetLoadBtn.addEventListener('click', () => presetFileInput.click());
+  presetFileInput.addEventListener('change', async () => {
+    const file = presetFileInput.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      pushUndoSnapshot();
+      sceneManager.importScenePreset(parsed);
+      axisGizmo.syncStates();
+      renderHud();
+    } catch {
+      // Ignore malformed JSON gracefully
+    } finally {
+      presetFileInput.value = '';
+    }
   });
   const syncTerms = () => {
     terms = { ambient: tAmb.checked, diffuse: tDiff.checked, specular: tSpec.checked, sss: tSss.checked };
@@ -1263,7 +1483,6 @@ export function mountSioWorkstation(
   });
   clipOffInput.addEventListener('input', () => {
     clipOffset = clipOffInput.valueAsNumber;
-    clipOffVal.textContent = `${clipOffset >= 0 ? '+' : ''}${clipOffset.toFixed(3)} m`;
     if (clipAxis !== 'off') sceneManager.setClip(clipAxis, clipOffset);
     renderOutliner();
     renderHud();
@@ -1271,18 +1490,11 @@ export function mountSioWorkstation(
   rightDock.querySelector<HTMLButtonElement>('#ws-qsec-y')!.addEventListener('click', () => applyClipState('Y', SIO_HEART_SECTIONS.Y.offset, true));
   rightDock.querySelector<HTMLButtonElement>('#ws-qsec-z')!.addEventListener('click', () => applyClipState('Z', SIO_HEART_SECTIONS.Z.offset, true));
   rightDock.querySelector<HTMLButtonElement>('#ws-qsec-x')!.addEventListener('click', () => applyClipState('X', SIO_HEART_SECTIONS.X.offset, true));
-  rightDock.querySelector<HTMLButtonElement>('#ws-qsec-cam')!.addEventListener('click', () => sceneManager.resetHeartCamera());
-  stencilChk.addEventListener('change', () => {
-    stencilOn = stencilChk.checked;
-    sceneManager.setStencilEnabled(stencilOn);
-    syncToolboxStates();
-  });
   sliceModeBtns.forEach((b) => {
     b.addEventListener('click', () => void applySliceMode(b.dataset.sliceMode as SourceSliceMode));
   });
   sliceOpInput.addEventListener('input', () => {
     sliceOpacity = sliceOpInput.valueAsNumber;
-    sliceOpVal.textContent = `${Math.round(sliceOpacity * 100)}%`;
     if (sliceMode !== 'off') void sceneManager.setSourceSlice(sliceMode, sliceOpacity);
   });
 
@@ -1307,51 +1519,102 @@ export function mountSioWorkstation(
     });
   };
   [ety, etp, etc, eti, etpar].forEach((el) => el.addEventListener('input', syncEndoTorch));
-  endoPin.addEventListener('change', () => sceneManager.setEndoscopyLandmarkPinVisible(endoPin.checked));
 
-  // Wire Timeline controls
-  tlPlay.addEventListener('click', () => sceneManager.setCardiacPlaying(!lastCardiac.playing));
-  tlStatic.addEventListener('click', () => sceneManager.resetCardiacStatic());
-  tlEd.addEventListener('click', () => sceneManager.resetCardiacStatic());
-  tlEs.addEventListener('click', () => sceneManager.setCardiacPhase(0.4));
-  tlBpm.addEventListener('change', () => sceneManager.setCardiacSpeedBpm(Number(tlBpm.value)));
-  tlPhase.addEventListener('input', () => sceneManager.setCardiacPhase(tlPhase.valueAsNumber));
-  tlUnlockBtn.addEventListener('click', async () => {
-    if (workspace === 'endoscopy') {
-      await setWorkspace(lastNonEndoWorkspace);
-    } else if (sliceMode !== 'off') {
-      await applySliceMode('off');
-    } else if (sceneManager.getSioMeshVariant() === 'reference') {
-      topVariant.value = 'display';
-      await sceneManager.setSioMeshVariant('display');
-      renderTimeline();
-      renderHud();
-    }
-  });
-
-  // Global keyboard shortcuts inside SIO Workstation (ignores inputs/selects/textareas)
+  // Unified Blender-standard keyboard shortcuts (zero ghost shortcuts, zero conflicts)
   window.addEventListener('keydown', (ev) => {
     if (!active) return;
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const k = ev.key.toLowerCase();
     if (ev.key === '1') void setWorkspace('explore');
     else if (ev.key === '2') void setWorkspace('lighting');
     else if (ev.key === '3') void setWorkspace('section');
     else if (ev.key === '4') void setWorkspace('endoscopy');
-    else if (workspace === 'lighting' && ev.key.toLowerCase() === 'q') sceneManager.setMultiSpotToolMode('select');
-    else if (workspace === 'lighting' && ev.key.toLowerCase() === 'g') sceneManager.setMultiSpotToolMode('move');
-    else if (workspace === 'lighting' && ev.key.toLowerCase() === 'r') sceneManager.setMultiSpotToolMode('rotate');
-    else if (ev.key.toLowerCase() === 'i' && workspace !== 'endoscopy') toggleIsolate();
-    else if (ev.key.toLowerCase() === 'h') {
+    else if (ev.ctrlKey && k === 'z') {
+      ev.preventDefault();
+      if (ev.shiftKey) {
+        const nextSnap = redoStack.pop();
+        if (nextSnap) {
+          undoStack.push(sceneManager.exportScenePreset());
+          sceneManager.importScenePreset(nextSnap);
+          axisGizmo.syncStates();
+          renderHud();
+        }
+      } else {
+        const prevSnap = undoStack.pop();
+        if (prevSnap) {
+          redoStack.push(sceneManager.exportScenePreset());
+          sceneManager.importScenePreset(prevSnap);
+          axisGizmo.syncStates();
+          renderHud();
+        }
+      }
+    } else if (ev.key === '5' && workspace !== 'endoscopy') {
+      const next = sceneManager.getCameraProjection() === 'perspective' ? 'orthographic' : 'perspective';
+      sceneManager.setCameraProjection(next);
+      axisGizmo.syncStates();
+      renderHud();
+    } else if (k === 'l' && workspace !== 'endoscopy') {
+      sceneManager.setCameraLocked(!sceneManager.isCameraLocked());
+      axisGizmo.syncStates();
+      renderHud();
+    } else if (k === 'm' && workspace !== 'endoscopy') {
+      setMeasureToolActive(!measureActive);
+    } else if (k === 't') {
+      tPanelVisible = !tPanelVisible;
+      syncTPanelVisibility();
+    } else if (k === 'n') {
+      dockCollapsed = !dockCollapsed;
+      shell.classList.toggle('is-dock-collapsed', dockCollapsed);
+      dockToggle.setAttribute('aria-expanded', String(!dockCollapsed));
+      dockToggle.classList.toggle('is-accent', !dockCollapsed);
+    } else if ((k === 'f' || ev.key === 'Home') && workspace !== 'endoscopy') {
+      ev.preventDefault();
+      sceneManager.resetHeartCamera();
+    } else if (k === 'h' && ev.altKey && workspace !== 'endoscopy') {
+      ev.preventDefault();
+      showAllAnatomy();
+    } else if (k === 'h' && !ev.altKey && workspace !== 'endoscopy') {
+      const selNode = sceneManager.getSioNodes().find((n) => n.selected);
+      if (selNode) {
+        sceneManager.setSioNodeVisible(selNode.nodeKey, false);
+        renderOutliner();
+      }
+    } else if ((k === 'i' || ev.key === '/') && workspace !== 'endoscopy') {
+      ev.preventDefault();
+      toggleIsolate();
+    } else if (workspace !== 'endoscopy' && k === 'q') {
+      activateSpotTool('select');
+    } else if (workspace !== 'endoscopy' && k === 'g') {
+      activateSpotTool('move');
+    } else if (workspace !== 'endoscopy' && k === 'r') {
+      activateSpotTool('rotate');
+    } else if (ev.key === 'Delete' && workspace === 'lighting' && lastSpots.selectedId) {
+      sceneManager.removeMultiSpot(lastSpots.selectedId);
+    } else if (k === 'z' && workspace !== 'endoscopy') {
+      const next = !shadingPopOpen;
+      closeViewportPopovers();
+      shadingPopOpen = next;
+      vpShadingPop.hidden = !next;
+      vpShadingBtn.setAttribute('aria-expanded', String(next));
+    } else if (ev.key === 'F3') {
+      ev.preventDefault();
       techHudOpen = !techHudOpen;
       renderHud();
+    } else if (ev.key === 'F12') {
+      ev.preventDefault();
+      void triggerPngExport();
     } else if (ev.key === ' ' && workspace !== 'endoscopy' && sliceMode === 'off' && sceneManager.getSioMeshVariant() === 'display') {
       ev.preventDefault();
       sceneManager.setCardiacPlaying(!lastCardiac.playing);
     } else if (ev.key === 'Escape') {
-      if (techHudOpen) {
+      if (overlaysPopOpen || shadingPopOpen) {
+        closeViewportPopovers();
+      } else if (techHudOpen) {
         techHudOpen = false;
         renderHud();
+      } else if (lastSpots.toolMode !== 'select') {
+        activateSpotTool('select');
       } else {
         sceneManager.clearSelection();
       }
@@ -1363,11 +1626,11 @@ export function mountSioWorkstation(
       active = isActive;
       shell.classList.toggle('is-sio-workstation', isActive);
       topbar.hidden = !isActive;
-      toolbox.hidden = !isActive;
+      syncTPanelVisibility();
       rightDock.hidden = !isActive;
       timeline.hidden = !isActive;
       hudPill.hidden = !isActive;
-      axisTriad.hidden = !isActive || workspace === 'endoscopy';
+      axisGizmo.setVisible(isActive && workspace !== 'endoscopy');
       if (!isActive) {
         techHudOpen = false;
         techDrawer.hidden = true;
@@ -1395,12 +1658,26 @@ export function mountSioWorkstation(
       renderHud();
     },
     updateSelection(item) {
+      selectedAnatomyLabel = item ? item.nameVi.split(' (')[0] : 'Cụm Tim SIO (Scene)';
       expSelected.textContent = item
         ? `${item.nameVi} (${item.nameEn}) — ${item.descriptionVi}`
         : 'Nhấp vào cơ tim/mạch trên 3D hoặc Cây cảnh để chọn.';
+      updatePropsCrumb();
       renderOutliner();
     },
+    updateMeasureLabels(labels) {
+      if (labels.length === 0) {
+        if (measureLayer.childElementCount > 0) measureLayer.innerHTML = '';
+        return;
+      }
+      measureLayer.innerHTML = labels
+        .map((l) => `<span class="bl-measure-pill" style="left:${l.x.toFixed(1)}px;top:${l.y.toFixed(1)}px">${l.text}</span>`)
+        .join('');
+      syncToolboxStates();
+    },
     updateEndoscopyState(state) {
+      const prevActive = lastEndo?.active;
+      const prevPin = lastEndo?.landmarkPinVisible;
       lastEndo = state;
       endoPipFrame.hidden = !active || !state.active;
       cardHost.hidden = active && state.active;
@@ -1414,23 +1691,22 @@ export function mountSioWorkstation(
         endoPipBadge.classList.toggle('is-warn', state.lastMoveBlocked);
         endoPipMeta.textContent = `Yaw ${state.yawDeg.toFixed(0)}° · Pitch ${state.pitchDeg.toFixed(0)}° · Mốc: ${lmStatus}`;
         ety.value = String(Math.round(state.torch.yawOffsetDeg));
-        etyVal.textContent = `${Math.round(state.torch.yawOffsetDeg)}°`;
         etp.value = String(Math.round(state.torch.pitchOffsetDeg));
-        etpVal.textContent = `${Math.round(state.torch.pitchOffsetDeg)}°`;
         etc.value = String(Math.round(state.torch.coneDeg));
-        etcVal.textContent = `${Math.round(state.torch.coneDeg)}°`;
         eti.value = String(state.torch.intensity);
-        etiVal.textContent = `${Math.round(state.torch.intensity * 100)}%`;
         etpar.value = String(state.torch.parallaxMm);
-        etparVal.textContent = `${state.torch.parallaxMm.toFixed(1)} mm`;
-        endoPin.checked = state.landmarkPinVisible;
+        scrubBars.syncAll();
+        syncOverlaysUi();
         endoBtnA.classList.toggle('is-accent', !state.landmarkVisibleFromCamera);
         endoBtnB.classList.toggle('is-accent', state.landmarkVisibleFromCamera);
         const isGraze = state.torch.parallaxMm > 2.0;
         endoCoax.classList.toggle('is-accent', !isGraze);
         endoGraze.classList.toggle('is-accent', isGraze);
       }
-      renderOutliner();
+      // Avoid thrashing full Outliner DOM on every mouse-drag rotation pixel
+      if (prevActive !== state.active || prevPin !== state.landmarkPinVisible) {
+        renderOutliner();
+      }
       syncToolboxStates();
       renderHud();
     },
@@ -1449,6 +1725,7 @@ export function mountSioWorkstation(
     getUiSnapshot: () => ({
       active,
       workspace,
+      activePropsTab,
       techHudOpen,
       dockCollapsed,
       clipAxis,

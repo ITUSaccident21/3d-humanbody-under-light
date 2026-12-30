@@ -16,6 +16,7 @@ export interface MultiSpotItem {
   intensity: number; // 0.0 .. 2.2
   coneDeg: number;   // Full opening angle in degrees (15 .. 80)
   penumbra: number;  // 0.0 .. 0.8
+  color: string;     // Hex color tint e.g. '#ffffff'
 }
 
 export interface MultiSpotSnapshot {
@@ -38,6 +39,7 @@ interface InternalSpot {
   intensity: number;
   coneDeg: number;
   penumbra: number;
+  color: string;
 }
 
 interface SpotVisual {
@@ -71,11 +73,12 @@ const SPAWN_SLOTS: readonly {
   intensity: number;
   coneDeg: number;
   penumbra: number;
+  color: string;
 }[] = [
-  { name: 'Spot 01 · Trước-Phải', offset: [0.16, 0.17, 0.16], intensity: 1.35, coneDeg: 52, penumbra: 0.35 },
-  { name: 'Spot 02 · Sau-Trái', offset: [-0.17, 0.15, -0.14], intensity: 1.15, coneDeg: 54, penumbra: 0.42 },
-  { name: 'Spot 03 · Trên-Trái', offset: [-0.15, 0.20, 0.14], intensity: 0.95, coneDeg: 50, penumbra: 0.40 },
-  { name: 'Spot 04 · Phải-Ngang', offset: [0.20, 0.08, -0.13], intensity: 0.95, coneDeg: 52, penumbra: 0.40 },
+  { name: 'Spot 01 · Trước-Phải', offset: [0.16, 0.17, 0.16], intensity: 1.35, coneDeg: 52, penumbra: 0.35, color: '#ffffff' },
+  { name: 'Spot 02 · Sau-Trái', offset: [-0.17, 0.15, -0.14], intensity: 1.15, coneDeg: 54, penumbra: 0.42, color: '#ffffff' },
+  { name: 'Spot 03 · Trên-Trái', offset: [-0.15, 0.20, 0.14], intensity: 0.95, coneDeg: 50, penumbra: 0.40, color: '#ffffff' },
+  { name: 'Spot 04 · Phải-Ngang', offset: [0.20, 0.08, -0.13], intensity: 0.95, coneDeg: 52, penumbra: 0.40, color: '#ffffff' },
 ];
 
 const COLOR_ACCENT = 0x38bdf8;
@@ -342,9 +345,10 @@ export class MultiSpotlightRig {
     coneDeg: number,
     penumbra: number,
     enabled: boolean,
+    color = '#ffffff',
   ): string {
     const id = `spot-${this.nextSeq++}`;
-    const spot: InternalSpot = { id, name, enabled, position, target, intensity, coneDeg, penumbra };
+    const spot: InternalSpot = { id, name, enabled, position, target, intensity, coneDeg, penumbra, color };
     this.lights.push(spot);
     this.createVisual(spot);
     return id;
@@ -523,12 +527,13 @@ export class MultiSpotlightRig {
     l.target.copy(l.position).addScaledVector(dir, dist);
   }
 
-  setParams(id: string, patch: { intensity?: number; coneDeg?: number; penumbra?: number }): void {
+  setParams(id: string, patch: { intensity?: number; coneDeg?: number; penumbra?: number; color?: string }): void {
     const l = this.lights.find((s) => s.id === id);
     if (!l) return;
     if (patch.intensity !== undefined) l.intensity = THREE.MathUtils.clamp(patch.intensity, 0, 2.2);
     if (patch.coneDeg !== undefined) l.coneDeg = THREE.MathUtils.clamp(patch.coneDeg, 15, 80);
     if (patch.penumbra !== undefined) l.penumbra = THREE.MathUtils.clamp(patch.penumbra, 0, 0.8);
+    if (patch.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(patch.color)) l.color = patch.color;
   }
 
   setToolMode(mode: MultiSpotToolMode): void {
@@ -585,6 +590,7 @@ export class MultiSpotlightRig {
           intensity: Math.round(l.intensity * 100) / 100,
           coneDeg: Math.round(l.coneDeg),
           penumbra: Math.round(l.penumbra * 100) / 100,
+          color: l.color,
         };
       }),
       selectedId: this.selectedId,
@@ -632,6 +638,8 @@ export class MultiSpotlightRig {
         uniforms.uMultiSpotDir.value[i].copy(dirTmp);
         uniforms.uMultiSpotCone.value[i].set(outerCos, innerCos);
         uniforms.uMultiSpotMeta.value[i].set(l.enabled ? 1.0 : 0.0, l.intensity, 0.0);
+        const cObj = new THREE.Color(l.color);
+        uniforms.uMultiSpotColor.value[i].set(cObj.r, cObj.g, cObj.b);
 
         if (i === activeShadowIdx) {
           uniforms.uSpotPos.value.copy(l.position);

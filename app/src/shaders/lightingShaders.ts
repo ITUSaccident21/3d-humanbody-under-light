@@ -54,10 +54,12 @@ uniform float uSpotRange;
 uniform float uMultiSpotMode;
 uniform int uMultiSpotCount;
 uniform int uMultiSpotShadowIdx;
+uniform int uDebugPass;
 uniform vec3 uMultiSpotPos[4];
 uniform vec3 uMultiSpotDir[4];
 uniform vec2 uMultiSpotCone[4];
 uniform vec3 uMultiSpotMeta[4];
+uniform vec3 uMultiSpotColor[4];
 float ao = 1.0;
 float transmission = 1.0;
 vec3 contribution(vec3 N, vec3 V, vec3 L) {
@@ -96,7 +98,7 @@ vec3 evalMultiSpotLight(int idx, vec3 P, vec3 N, vec3 V) {
   // Ref: Three.js r181 Spot Light cone, NOTES_Lighting_Shading_Models.md §6.
   float cone = smoothstep(uMultiSpotCone[idx].x, uMultiSpotCone[idx].y, dot(-L, uMultiSpotDir[idx]));
   float atten = 1.0 / (1.0 + pow(d / 0.85, 1.5));
-  return uMultiSpotMeta[idx].y * cone * atten * contribution(N, V, L);
+  return uMultiSpotColor[idx] * uMultiSpotMeta[idx].y * cone * atten * contribution(N, V, L);
 }
 vec3 illuminate(vec3 P, vec3 N, float keyVisibility, float spotVisibility) {
   vec3 V = normalize(cameraPosition - P);
@@ -270,8 +272,22 @@ export function materialFor(
         vec3 color = illuminate(vWorld, N, keyVis, spotVis);
         #endif
         if (!gl_FrontFacing) color *= 0.85;
+        // Diagnostic Render Passes inspired by Blender VIEW3D_PT_shading_render_pass & Face Orientation
+        if (uDebugPass == 1) {
+          color = N * 0.5 + 0.5;
+        } else if (uDebugPass == 2) {
+          // Ref: [WIL78] Williams (1978) — Pure shadow map visibility factor
+          color = vec3(min(keyVis, spotVis));
+        } else if (uDebugPass == 3) {
+          float zLin = clamp(1.0 - distance(cameraPosition, vWorld) / 0.55, 0.0, 1.0);
+          color = vec3(zLin);
+        } else if (uDebugPass == 4) {
+          color = gl_FrontFacing ? vec3(0.18, 0.48, 0.92) : vec3(0.92, 0.22, 0.22);
+        }
         gl_FragColor = vec4(color, uOpacity * ${xray ? 'silhouetteAlpha(N, normalize(cameraPosition - vWorld))' : '1.0'});
-        #include <tonemapping_fragment>
+        if (uDebugPass == 0) {
+          #include <tonemapping_fragment>
+        }
         #include <colorspace_fragment>
       }`,
   });

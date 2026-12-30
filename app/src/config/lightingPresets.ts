@@ -10,7 +10,7 @@ export const LIGHTING_MODEL_REFERENCES = {
 // Design defaults for the M1 test scene, not scientific measurements.
 // Ref: [PET13] WebGL + Three.js browser-based biological visualization.
 export const TEST_SCENE_APPEARANCE = {
-  background: 0x07131c,
+  background: 0x222222,
   object: 0x4fc3b3,
   keyLight: 0xffffff,
   ambientIntensity: 0.55,

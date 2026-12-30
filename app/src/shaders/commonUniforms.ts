@@ -70,6 +70,12 @@ export function createUniforms() {
     uMultiSpotMeta: {
       value: [new Vector3(), new Vector3(), new Vector3(), new Vector3()],
     },
+    // Per-spotlight RGB color tint (1,1,1 = neutral surgical white)
+    uMultiSpotColor: {
+      value: [new Vector3(1, 1, 1), new Vector3(1, 1, 1), new Vector3(1, 1, 1), new Vector3(1, 1, 1)],
+    },
+    // Diagnostic Render Pass: 0=Combined, 1=World Normals, 2=Shadow Only [WIL78], 3=Depth Z, 4=Face Orientation
+    uDebugPass: { value: 0 },
   };
 }
 

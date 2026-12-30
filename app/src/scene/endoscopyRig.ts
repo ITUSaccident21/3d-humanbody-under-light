@@ -70,6 +70,14 @@ export class VirtualEndoscopyRig {
   private wallClearanceMm = SIO_RA_ENDOSCOPY_CONFIG.poses.poseA.verifiedClearanceMm;
   private lastMoveBlocked = false;
   private landmarkPinVisible = true;
+  private hasCachedEval = false;
+  private readonly cachedEvalPos = new THREE.Vector3();
+  private cachedLandmarkVis: { visible: boolean; landmarkDistanceMm: number; occluderHitDistanceMm: number | null } = {
+    visible: false,
+    landmarkDistanceMm: 0,
+    occluderHitDistanceMm: null,
+  };
+  private dirtyShadow = true;
 
   private readonly frustumCone: THREE.Mesh;
   private readonly sightLine: THREE.Line;
@@ -402,6 +410,17 @@ export class VirtualEndoscopyRig {
     this.spotLight.shadow.camera.updateProjectionMatrix();
     this.spotLight.updateMatrixWorld();
     this.spotLight.target.updateMatrixWorld();
+    this.dirtyShadow = true;
+  }
+
+  consumeShadowDirty(): boolean {
+    const d = this.dirtyShadow;
+    this.dirtyShadow = false;
+    return d;
+  }
+
+  invalidateShadow(): void {
+    this.dirtyShadow = true;
   }
 
   getTorchPosition(out = new THREE.Vector3()): THREE.Vector3 {
@@ -419,10 +438,15 @@ export class VirtualEndoscopyRig {
   }
 
   getSnapshot(active: boolean, colliders: readonly THREE.Object3D[]): EndoscopyStateSnapshot {
-    if (colliders.length > 0) {
+    // Only re-run expensive multi-ray clearance & LOS raycasts when camera position actually changes!
+    const posMoved = !this.hasCachedEval || this.position.distanceToSquared(this.cachedEvalPos) > 1e-10;
+    if (posMoved && colliders.length > 0) {
       this.wallClearanceMm = this.measureClearanceMm(this.position, colliders);
+      this.cachedLandmarkVis = this.checkLandmarkVisibility(colliders);
+      this.cachedEvalPos.copy(this.position);
+      this.hasCachedEval = true;
     }
-    const vis = this.checkLandmarkVisibility(colliders);
+    const vis = this.cachedLandmarkVis;
     const fwd = this.getForward();
     return {
       active,

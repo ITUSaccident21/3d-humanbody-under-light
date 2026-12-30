@@ -1,6 +1,7 @@
 import { stencilCaps, type StencilSourceEntry } from '../shaders/stencilCap';
 import { loadSioHeartCluster, type SioHeartClusterAsset, type SioNodeRole } from './sioHeartProvider';
 import { VirtualEndoscopyRig, type EndoscopyStateSnapshot, type EndoscopyTorchState } from './endoscopyRig';
+import { MeasureTool3D, type ProjectedMeasureLabel } from './measureTool';
 import {
   MultiSpotlightRig,
   type MultiSpotDragState,
@@ -19,6 +20,7 @@ import {
   createClippedDepthMaterial,
   createShadowCatcherMaterial,
   materialFor,
+  modes,
   type Mode,
 } from '../shaders/lightingShaders';
 import * as THREE from 'three';
@@ -64,6 +66,7 @@ export interface SceneCallbacks {
   onEndoscopyChange?: (state: EndoscopyStateSnapshot) => void;
   onCardiacDynamicChange?: (state: CardiacDynamicState) => void;
   onMultiSpotChange?: (state: MultiSpotSnapshot) => void;
+  onMeasureLabels?: (labels: ProjectedMeasureLabel[]) => void;
 }
 
 // SIO Heart Lab verified world coordinates from SIO-VHM-MASTER-YUP-METRIC-V1 (heart_sio_slices.json).
@@ -92,6 +95,18 @@ export interface SceneManager {
   setLightGains(gains: Partial<{ key: number; spot: number; point: number; ambient: number }>): void;
   setLightingTerms(terms: Partial<LightingTerms>): void;
   setShadowEnabled(enabled: boolean): void;
+  setShadowParams(patch: { bias?: number; normalBias?: number; mapSize?: 1024 | 2048 }): void;
+  setToneMapping(mode: 'aces' | 'linear', exposure?: number): void;
+  setDebugPass(pass: 0 | 1 | 2 | 3 | 4): void;
+  setWireframeOverlay(enabled: boolean): void;
+  setMeasureMode(active: boolean): void;
+  clearMeasurements(): void;
+  getMeasurementCount(): number;
+  setSplitCompare(enabled: boolean, rightMode?: Mode, ratio?: number): void;
+  exportScenePreset(): Record<string, unknown>;
+  importScenePreset(data: Record<string, unknown>): void;
+  isLabFloorVisible(): boolean;
+  setLabFloorVisible(visible: boolean): void;
   setLightGizmoVisible(visible: boolean): void;
   setStencilEnabled(enabled: boolean): void;
   setClip(axis: string, offset: number): void;
@@ -109,6 +124,11 @@ export interface SceneManager {
   getSourceSliceMode(): SourceSliceMode;
   viewHeartSection(axis: 'X' | 'Y' | 'Z'): void;
   resetHeartCamera(): void;
+  snapCameraToAxis(axis: '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z'): void;
+  setCameraProjection(proj: 'perspective' | 'orthographic'): void;
+  getCameraProjection(): 'perspective' | 'orthographic';
+  setCameraLocked(locked: boolean): void;
+  isCameraLocked(): boolean;
   enterSioEndoscopy(): Promise<void>;
   exitSioEndoscopy(): void;
   isEndoscopyActive(): boolean;
@@ -134,7 +154,7 @@ export interface SceneManager {
   setMultiSpotPosition(id: string, x: number, y: number, z: number, keepDirection?: boolean): void;
   setMultiSpotTarget(id: string, x: number, y: number, z: number): void;
   setMultiSpotAimAngles(id: string, azimuthDeg: number, elevationDeg: number): void;
-  setMultiSpotParams(id: string, patch: { intensity?: number; coneDeg?: number; penumbra?: number }): void;
+  setMultiSpotParams(id: string, patch: { intensity?: number; coneDeg?: number; penumbra?: number; color?: string }): void;
   setMultiSpotToolMode(mode: MultiSpotToolMode): void;
   setMultiSpotConesVisible(visible: boolean): void;
   setMultiSpotOverlaysActive(active: boolean): void;
@@ -156,6 +176,29 @@ export function createSceneManager(
   scene.background = new THREE.Color(TEST_SCENE_APPEARANCE.background);
 
   const camera = new THREE.PerspectiveCamera(45, 1, 0.005, 100);
+  const orthoCamera = new THREE.OrthographicCamera(-0.15, 0.15, 0.15, -0.15, 0.005, 100);
+  let cameraProjection: 'perspective' | 'orthographic' = 'perspective';
+  let cameraLocked = false;
+  const syncOrthoCamera = () => {
+    const dist = Math.max(0.05, camera.position.distanceTo(controls.target));
+    const halfH = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const halfW = halfH * Math.max(0.2, camera.aspect);
+    orthoCamera.left = -halfW;
+    orthoCamera.right = halfW;
+    orthoCamera.top = halfH;
+    orthoCamera.bottom = -halfH;
+    orthoCamera.position.copy(camera.position);
+    orthoCamera.quaternion.copy(camera.quaternion);
+    orthoCamera.updateProjectionMatrix();
+    orthoCamera.updateMatrixWorld(true);
+  };
+  const getActiveLabCamera = (): THREE.Camera => {
+    if (cameraProjection === 'orthographic') {
+      syncOrthoCamera();
+      return orthoCamera;
+    }
+    return camera;
+  };
   const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -177,6 +220,25 @@ export function createSceneManager(
   const caps = stencilCaps(scene, uniforms);
   const sourceSlice = createSourceSlicePlane(scene, '/assets/sio');
   const cardiacMotion = new CardiacMotionField(uniforms);
+  const measureTool = new MeasureTool3D(scene);
+  let measureMode = false;
+  let wireframeOverlayUserOn = false;
+  const wireframeOverlayGroup = new THREE.Group();
+  wireframeOverlayGroup.name = 'WireframeOverlayGroup';
+  wireframeOverlayGroup.visible = false;
+  scene.add(wireframeOverlayGroup);
+  const wireframeOverlayMat = new THREE.MeshBasicMaterial({
+    color: 0x111111,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+  });
+  const splitCompare: { enabled: boolean; rightMode: Mode; ratio: number } = {
+    enabled: false,
+    rightMode: 'Blinn-Phong + SSS',
+    ratio: 0.5,
+  };
   let cardiacPlaying = false;
   let cardiacPhase = 0;
   let cardiacSpeedBpm = 60;
@@ -216,6 +278,7 @@ export function createSceneManager(
   scene.add(gizmoGroup);
 
   // Neutral shadow-catcher lab floor positioned beneath SIO heart (y = 0.105 m)
+  let labFloorUserVisible = true;
   const floorGeo = new THREE.PlaneGeometry(0.54, 0.54);
   const floorMat = createShadowCatcherMaterial(uniforms);
   const labFloor = new THREE.Mesh(floorGeo, floorMat);
@@ -457,7 +520,7 @@ export function createSceneManager(
     if (rect.width === 0 || rect.height === 0) return false;
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointer, camera);
+    raycaster.setFromCamera(pointer, getActiveLabCamera());
     return true;
   };
 
@@ -490,7 +553,7 @@ export function createSceneManager(
   const onPointerUp = (event: PointerEvent) => {
     if (activeSpotDrag) {
       activeSpotDrag = null;
-      if (!endoscopyActive) controls.enabled = true;
+      if (!endoscopyActive) controls.enabled = !cameraLocked;
       renderer.domElement.style.cursor = '';
       emitMultiSpotState();
       return;
@@ -498,24 +561,36 @@ export function createSceneManager(
     if (!pointerDownPos || event.button !== 0) return;
     const moved = Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y);
     pointerDownPos = null;
-    if (moved > 5) return;
+    if (moved > 5 || endoscopyActive) return;
+    if (measureMode && !endoscopyActive) {
+      const hit = pickHit(event.clientX, event.clientY);
+      if (hit) {
+        measureTool.addPoint(hit.point);
+      }
+      return;
+    }
     setSelectedMesh(pick(event.clientX, event.clientY));
   };
 
-  const pick = (x: number, y: number) => {
+  const pickHit = (x: number, y: number): THREE.Intersection | null => {
     const rect = renderer.domElement.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
     pointer.x = ((x - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((y - rect.top) / rect.height) * 2 + 1;
 
-    raycaster.setFromCamera(pointer, camera);
+    raycaster.setFromCamera(pointer, getActiveLabCamera());
     const candidates: THREE.Object3D[] = [];
     if (!sioAsset) return null;
     for (const { mesh } of sioAsset.entries) {
       if (mesh.visible) candidates.push(mesh);
     }
     const hits = raycaster.intersectObjects(candidates, false).filter((hit) => !isClipped(hit.point));
-    return hits[0] ? (hits[0].object as THREE.Mesh) : null;
+    return hits[0] ?? null;
+  };
+
+  const pick = (x: number, y: number) => {
+    const hit = pickHit(x, y);
+    return hit ? (hit.object as THREE.Mesh) : null;
   };
 
   renderer.domElement.addEventListener('pointerdown', onPointerDown, true);
@@ -548,6 +623,25 @@ export function createSceneManager(
     const c = sioAsset.heartCenter;
     controls.target.copy(c);
     camera.position.set(c.x + 0.055, c.y + 0.042, c.z + 0.255);
+    controls.update();
+  };
+
+  const snapCameraToAxis = (axis: '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z') => {
+    if (!sioAsset || endoscopyActive) return;
+    cancelFlight();
+    const c = sioAsset.heartCenter;
+    const dist = Math.max(0.18, Math.min(0.45, camera.position.distanceTo(controls.target) || 0.265));
+    const dirs: Record<typeof axis, [number, number, number]> = {
+      '+X': [1, 0, 0],
+      '-X': [-1, 0, 0],
+      '+Y': [0, 1, 0.002],
+      '-Y': [0, -1, 0.002],
+      '+Z': [0, 0, 1],
+      '-Z': [0, 0, -1],
+    };
+    const [dx, dy, dz] = dirs[axis];
+    controls.target.copy(c);
+    camera.position.set(c.x + dx * dist, c.y + dy * dist, c.z + dz * dist);
     controls.update();
   };
 
@@ -633,7 +727,7 @@ export function createSceneManager(
       if (a) a.group.visible = false;
     }
     asset.group.visible = true;
-    labFloor.visible = true;
+    labFloor.visible = labFloorUserVisible;
     shadowEnabled = true;
     uniforms.uShadowEnabled.value = 1.0;
     uniforms.uShadowBias.value = 0.0011;
@@ -653,6 +747,9 @@ export function createSceneManager(
 
   const getEndoscopyColliders = (): THREE.Object3D[] => {
     if (!sioAsset) return [];
+    // Right Atrium lumen walls belong to myocardium (SIO 11007); skip distant great vessels for 2x+ faster raycasts.
+    const walls = sioAsset.entries.filter((e) => e.role === 'wall' && e.mesh.visible).map((e) => e.mesh);
+    if (walls.length > 0) return walls;
     return sioAsset.entries
       .filter((e) => e.role !== 'envelope' && e.mesh.visible)
       .map((e) => e.mesh);
@@ -693,6 +790,7 @@ export function createSceneManager(
     currentMode = 'Blinn-Phong';
     refreshSioMaterials();
     labFloor.visible = false;
+    wireframeOverlayGroup.visible = false;
     gizmoGroup.visible = false;
     multiSpotRig.overlayGroup.visible = false;
     multiSpotRig.shadowSpotLight.castShadow = false;
@@ -708,13 +806,18 @@ export function createSceneManager(
     );
     endoRig.applyTorchPreset(SIO_RA_ENDOSCOPY_CONFIG.torchPresets.coaxialNarrow);
     endoRig.setLandmarkPinVisible(true);
+    endoRig.invalidateShadow();
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     emitEndoscopyState();
   };
 
   const exitSioEndoscopy = () => {
     if (!endoscopyActive) return;
     endoscopyActive = false;
-    controls.enabled = true;
+    renderer.shadowMap.autoUpdate = true;
+    renderer.shadowMap.needsUpdate = true;
+    controls.enabled = !cameraLocked;
     endoRig.spotLight.castShadow = false;
     endoRig.probeGroup.visible = false;
     endoRig.landmarkMarker.visible = false;
@@ -739,7 +842,8 @@ export function createSceneManager(
       restoreSlice = savedLabBeforeEndo.sliceMode;
       savedLabBeforeEndo = null;
     }
-    labFloor.visible = true;
+    labFloor.visible = labFloorUserVisible;
+    wireframeOverlayGroup.visible = wireframeOverlayUserOn;
     applySioVisibility();
     refreshSioMaterials();
     rebuildActiveStencil();
@@ -761,6 +865,15 @@ export function createSceneManager(
 
   // Endoscopy pointer-drag look & WASD/QE keyboard navigation while inside chamber
   let endoDrag: { x: number; y: number } | null = null;
+  let endoEmitScheduled = false;
+  const scheduleEndoEmit = () => {
+    if (endoEmitScheduled) return;
+    endoEmitScheduled = true;
+    requestAnimationFrame(() => {
+      endoEmitScheduled = false;
+      if (endoscopyActive) emitEndoscopyState();
+    });
+  };
   const onEndoDown = (ev: PointerEvent) => {
     if (!endoscopyActive || ev.button !== 0) return;
     endoDrag = { x: ev.clientX, y: ev.clientY };
@@ -771,10 +884,14 @@ export function createSceneManager(
     const dy = ev.clientY - endoDrag.y;
     endoDrag = { x: ev.clientX, y: ev.clientY };
     endoRig.rotate(-dx * 0.24, -dy * 0.24);
-    emitEndoscopyState();
+    scheduleEndoEmit();
   };
   const onEndoUp = () => {
-    endoDrag = null;
+    if (endoDrag) {
+      endoDrag = null;
+      endoRig.invalidateShadow();
+      if (endoscopyActive) emitEndoscopyState();
+    }
   };
   const onEndoKey = (ev: KeyboardEvent) => {
     if (!endoscopyActive) return;
@@ -813,7 +930,7 @@ export function createSceneManager(
     if (endoscopyActive && sioAsset) {
       const width = container.clientWidth || 1280;
       const height = container.clientHeight || 720;
-      endoRig.syncTransforms();
+      const needShadowRefresh = endoRig.consumeShadowDirty();
       endoRig.probeGroup.visible = false;
       endoRig.overviewLandmarkMarker.visible = false;
       endoRig.landmarkMarker.visible = endoRig.isLandmarkPinVisible();
@@ -824,6 +941,20 @@ export function createSceneManager(
       uniforms.uMultiSpotShadowIdx.value = -1;
       const endoShadow = shadowEnabled;
       endoRig.spotLight.castShadow = endoShadow;
+      // Keep shadow map 1:1 synchronized with uShadowMatrix on every dirty frame (0ms cost when idle, 0 tearing while dragging).
+      const willRenderShadow = endoShadow && (!endoRig.spotLight.shadow.map || needShadowRefresh);
+      if (willRenderShadow) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+
+      // Cull external great vessels during internal RA view & shadow pass (invisible inside closed atrium -> ~40% fewer tris!)
+      const savedVesselVis: boolean[] = [];
+      for (const e of sioAsset.entries) {
+        if (e.role === 'vessel') {
+          savedVesselVis.push(e.mesh.visible);
+          e.mesh.visible = false;
+        }
+      }
 
       // Configure endoscopic headlamp + perspective shadow map inside Right Atrium
       uniforms.uLights.value.set(0, 1, 0);
@@ -842,12 +973,12 @@ export function createSceneManager(
       sourceSlice.update(false, uniforms.uClipPlane.value);
       caps.update(false, 1);
 
-      if (endoShadow) {
+      if (willRenderShadow) {
         endoRig.spotLight.shadow.updateMatrices(endoRig.spotLight);
         uniforms.uShadowMatrix.value.copy(endoRig.spotLight.shadow.matrix);
-        if (endoRig.spotLight.shadow.map) {
-          uniforms.uShadowMap.value = endoRig.spotLight.shadow.map.texture;
-        }
+      }
+      if (endoShadow && endoRig.spotLight.shadow.map) {
+        uniforms.uShadowMap.value = endoRig.spotLight.shadow.map.texture;
       }
 
       // 1. Main Finite-FOV Endoscopic Viewport
@@ -862,6 +993,12 @@ export function createSceneManager(
       }
 
       // 2. Synchronized Overview Picture-in-Picture (bottom-right of central viewport, PMC1767040)
+      let vi = 0;
+      for (const e of sioAsset.entries) {
+        if (e.role === 'vessel') {
+          e.mesh.visible = savedVesselVis[vi++] ?? true;
+        }
+      }
       const pipW = Math.min(300, Math.floor(width * 0.34));
       const pipH = Math.round((pipW * 196) / 300);
       const pipX = width - pipW - 12;
@@ -937,14 +1074,51 @@ export function createSceneManager(
     const showStencil = uniforms.uClipEnabled.value && stencilEnabled && !sliceVisible;
     caps.update(showStencil, 1);
 
-    renderer.render(scene, camera);
+    const renderCam = getActiveLabCamera();
+    if (wireframeOverlayGroup.visible && sioAsset) {
+      for (let i = 0; i < wireframeOverlayGroup.children.length; i++) {
+        const src = sioAsset.entries[i];
+        if (src) wireframeOverlayGroup.children[i].visible = src.mesh.visible;
+      }
+    }
+
+    if (splitCompare.enabled && !endoscopyActive && sioAsset) {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      const splitX = Math.max(1, Math.min(w - 1, Math.round(w * splitCompare.ratio)));
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, 0, splitX, h);
+      renderer.setViewport(0, 0, w, h);
+      renderer.render(scene, renderCam);
+
+      const savedMats = sioAsset.entries.map((e) => e.mesh.material);
+      const savedMode = currentMode;
+      currentMode = splitCompare.rightMode;
+      refreshSioMaterials();
+      renderer.setScissor(splitX, 0, w - splitX, h);
+      renderer.render(scene, renderCam);
+      currentMode = savedMode;
+      sioAsset.entries.forEach((e, idx) => {
+        e.mesh.material = savedMats[idx];
+      });
+      renderer.setScissorTest(false);
+    } else {
+      renderer.render(scene, renderCam);
+    }
 
     // On the very first shadowed frame, shadow.map is allocated during renderer.render -> bind immediately & re-render once.
     if (activeShadow && activeShadowLight.shadow.map && uniforms.uShadowMap.value !== activeShadowLight.shadow.map.texture) {
       uniforms.uShadowMap.value = activeShadowLight.shadow.map.texture;
       activeShadowLight.shadow.updateMatrices(activeShadowLight);
       uniforms.uShadowMatrix.value.copy(activeShadowLight.shadow.matrix);
-      renderer.render(scene, camera);
+      renderer.render(scene, renderCam);
+    }
+
+    if (callbacks.onMeasureLabels) {
+      const labels = !endoscopyActive && measureTool.getCount() > 0
+        ? measureTool.projectLabels(renderCam, container.clientWidth, container.clientHeight)
+        : [];
+      callbacks.onMeasureLabels(labels);
     }
   };
 
@@ -955,10 +1129,12 @@ export function createSceneManager(
     if (hover) {
       const { clientX: x, clientY: y } = hover;
       hover = null;
-      const data = pick(x, y)?.userData;
-      renderer.domElement.style.cursor = data ? 'pointer' : '';
-      const suffix = data?.isPathology ? 'L5' : data?.fmaId ?? (data?.isSioHeart ? `SIO:${String(data.sioLabelIds)}` : '');
-      callbacks.onHover?.(data ? `${data.nameVi}${suffix ? ' · ' + suffix : ''}` : '', x, y);
+      if (!endoscopyActive) {
+        const data = pick(x, y)?.userData;
+        renderer.domElement.style.cursor = data ? 'pointer' : '';
+        const suffix = data?.isPathology ? 'L5' : data?.fmaId ?? (data?.isSioHeart ? `SIO:${String(data.sioLabelIds)}` : '');
+        callbacks.onHover?.(data ? `${data.nameVi}${suffix ? ' · ' + suffix : ''}` : '', x, y);
+      }
     }
 
     frameCount += 1;
@@ -1030,6 +1206,104 @@ export function createSceneManager(
     setShadowEnabled(enabled) {
       shadowEnabled = enabled;
       uniforms.uShadowEnabled.value = enabled ? 1.0 : 0.0;
+    },
+    setShadowParams(patch) {
+      if (patch.bias !== undefined) uniforms.uShadowBias.value = patch.bias;
+      if (patch.normalBias !== undefined) uniforms.uShadowNormalBias.value = patch.normalBias;
+      if (patch.mapSize !== undefined) {
+        const s = patch.mapSize;
+        if (multiSpotRig.shadowSpotLight.shadow.map) {
+          multiSpotRig.shadowSpotLight.shadow.map.dispose();
+          multiSpotRig.shadowSpotLight.shadow.map = null;
+        }
+        multiSpotRig.shadowSpotLight.shadow.mapSize.set(s, s);
+        uniforms.uShadowTexel.value.set(1 / s, 1 / s);
+      }
+    },
+    setToneMapping(mode, exposure) {
+      const nextTm = mode === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+      if (renderer.toneMapping !== nextTm) {
+        renderer.toneMapping = nextTm;
+        materials.forEach((m) => {
+          m.needsUpdate = true;
+        });
+      }
+      if (exposure !== undefined) {
+        renderer.toneMappingExposure = THREE.MathUtils.clamp(exposure, 0.4, 2.2);
+      }
+    },
+    setDebugPass(pass) {
+      uniforms.uDebugPass.value = pass;
+    },
+    setWireframeOverlay(enabled) {
+      wireframeOverlayUserOn = enabled;
+      wireframeOverlayGroup.visible = enabled && !endoscopyActive;
+      if (enabled && sioAsset && wireframeOverlayGroup.children.length === 0) {
+        for (const e of sioAsset.entries) {
+          const wf = new THREE.Mesh(e.mesh.geometry, wireframeOverlayMat);
+          wf.visible = e.mesh.visible;
+          wf.renderOrder = 8;
+          wireframeOverlayGroup.add(wf);
+        }
+      }
+    },
+    setMeasureMode(active) {
+      measureMode = active;
+      renderer.domElement.style.cursor = active ? 'crosshair' : '';
+    },
+    clearMeasurements() {
+      measureTool.clearAll();
+      callbacks.onMeasureLabels?.([]);
+    },
+    getMeasurementCount: () => measureTool.getCount(),
+    setSplitCompare(enabled, rightMode, ratio) {
+      splitCompare.enabled = enabled;
+      if (rightMode !== undefined) splitCompare.rightMode = rightMode;
+      if (ratio !== undefined) splitCompare.ratio = THREE.MathUtils.clamp(ratio, 0.1, 0.9);
+    },
+    exportScenePreset: () => ({
+      schema: 'sio-cardiac-lab-preset-v1',
+      camera: {
+        position: camera.position.toArray().map((v) => Math.round(v * 10000) / 10000),
+        target: controls.target.toArray().map((v) => Math.round(v * 10000) / 10000),
+        projection: cameraProjection,
+      },
+      shader: currentMode,
+      debugPass: uniforms.uDebugPass.value,
+      toneMapping: renderer.toneMapping === THREE.ACESFilmicToneMapping ? 'aces' : 'linear',
+      exposure: Math.round(renderer.toneMappingExposure * 100) / 100,
+      ambientGain: uniforms.uLightGain.value.w,
+      shadowEnabled,
+      shadowBias: uniforms.uShadowBias.value,
+      shadowNormalBias: uniforms.uShadowNormalBias.value,
+      cardiacPhase: Math.round(cardiacPhase * 100) / 100,
+      spots: multiSpotRig.getSnapshot(),
+    }),
+    importScenePreset: (data) => {
+      const cam = data.camera as { position?: [number, number, number]; target?: [number, number, number]; projection?: 'perspective' | 'orthographic' } | undefined;
+      if (cam?.position && cam?.target) {
+        cancelFlight();
+        camera.position.set(...cam.position);
+        controls.target.set(...cam.target);
+        controls.update();
+      }
+      if (cam?.projection) {
+        cameraProjection = cam.projection;
+        if (cam.projection === 'orthographic') syncOrthoCamera();
+      }
+      if (typeof data.shader === 'string' && modes.includes(data.shader as Mode)) {
+        currentMode = data.shader as Mode;
+        refreshSioMaterials();
+      }
+      if (typeof data.debugPass === 'number') uniforms.uDebugPass.value = data.debugPass;
+      if (typeof data.ambientGain === 'number') uniforms.uLightGain.value.w = data.ambientGain;
+      if (typeof data.cardiacPhase === 'number' && canDeformSio()) {
+        cardiacPlaying = false;
+        cardiacPhase = Math.max(0, Math.min(0.99, data.cardiacPhase));
+        cardiacMotion.applyPhase(cardiacPhase, cardiacPhase >= 1e-5);
+        emitCardiacState();
+      }
+      emitMultiSpotState();
     },
     setLightGizmoVisible(visible) {
       lightGizmoVisible = visible;
@@ -1110,6 +1384,17 @@ export function createSceneManager(
     getSourceSliceMode: () => currentSourceSliceMode,
     viewHeartSection,
     resetHeartCamera,
+    snapCameraToAxis,
+    setCameraProjection: (proj) => {
+      cameraProjection = proj;
+      if (proj === 'orthographic') syncOrthoCamera();
+    },
+    getCameraProjection: () => cameraProjection,
+    setCameraLocked: (locked) => {
+      cameraLocked = locked;
+      if (!endoscopyActive) controls.enabled = !locked;
+    },
+    isCameraLocked: () => cameraLocked,
     enterSioEndoscopy,
     exitSioEndoscopy,
     isEndoscopyActive: () => endoscopyActive,
@@ -1254,6 +1539,11 @@ export function createSceneManager(
     clearSelection() {
       setSelectedMesh(null);
     },
+    isLabFloorVisible: () => labFloorUserVisible,
+    setLabFloorVisible: (visible: boolean) => {
+      labFloorUserVisible = visible;
+      if (!endoscopyActive) labFloor.visible = visible;
+    },
     dispose: () => {
       cancelAnimationFrame(animationFrameId);
       resizeObserver.disconnect();
@@ -1266,6 +1556,8 @@ export function createSceneManager(
       window.removeEventListener('pointerup', onEndoUp);
       window.removeEventListener('keydown', onEndoKey);
       multiSpotRig.dispose();
+      measureTool.dispose();
+      wireframeOverlayMat.dispose();
       endoRig.dispose();
       cardiacMotion.dispose();
       caps.dispose();
